@@ -10,7 +10,7 @@ const SHARE = 'Share in this chat'
 const MAIN = { threadId: 'T1', turnId: 'U1' }
 
 const codex = ($: Engine, args: string) =>
-  $.command.run({ command: 'codex', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  $.command.run({ command: 'plus-one', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
 /** 読み取り専用の指示と依頼文だけで、会話が混ざっていないこと。 */
 const readOnlyPrompt = (prompt: string) => new RegExp(`^\\[This request only: inspect only\\.[^\\n]*\\]\\n\\n${prompt}$`)
@@ -179,7 +179,7 @@ describe('会話の文脈', () => {
   test('2回目は同じスレッドに、増えた発言だけを渡す', async ($, on) => {
     const { promptOf, of, rows, asked } = world(on, { answers: [SHARE], turns: [[says('1'), done()], [says('2'), done('completed', null, 'U2')]], rows: [row('user', '最初の話', 'a')] })
     await codex($, '--model gpt-small --effort low 質問1')
-    rows.push(row('user', '<command-name>/codex</command-name>\n<command-args>質問1</command-args>', 'b'), row('user', '次の話', 'c'))
+    rows.push(row('user', '<command-name>/plus-one</command-name>\n<command-args>質問1</command-args>', 'b'), row('user', '<command-name>/codex</command-name>\n<command-args>旧名の質問</command-args>', 'b2'), row('user', '次の話', 'c'))
     await codex($, '質問2')
 
     expect(asked.length).toBe(1)
@@ -188,6 +188,7 @@ describe('会話の文脈', () => {
     expect(promptOf(1)).toContain('User: 次の話')
     expect(promptOf(1)).not.toContain('最初の話')
     expect(promptOf(1)).not.toContain('質問1')
+    expect(promptOf(1)).not.toContain('旧名の質問')
     // 前回だけの--modelと--effortを持ち越さない。
     expect(of('turn/start').map(turn => [turn.model, turn.effort])).toEqual([['gpt-small', 'low'], ['gpt-default', 'max']])
   })

@@ -14,7 +14,7 @@ Codex knows about the payment API only from the shared chat. The replies are fro
 
 ## Install
 
-You need [Claude Code](https://code.claude.com/docs/en/plugins/mods/overview) 2.1.287 or later and a signed-in [Codex CLI](https://github.com/openai/codex). The copy bundled with the ChatGPT app for macOS also works. Tested on macOS with Claude Code 2.1.337 and Codex CLI 0.180.0-alpha.5.1.
+You need [Claude Code](https://code.claude.com/docs/en/plugins/mods/overview) 2.1.287 or later and a signed-in [Codex CLI](https://github.com/openai/codex). The copy bundled with the ChatGPT app for macOS also works. Tested on macOS with Claude Code 2.1.358 and Codex CLI 0.180.0-alpha.5.1.
 
 Run the following, then start Claude Code in your project.
 
@@ -22,14 +22,16 @@ Run the following, then start Claude Code in your project.
 claude plugin install agent-plus-one --marketplace khakis73/agent-plus-one
 ```
 
+The command was called `/codex` in v0.1.0.
+
 ## Usage
 
-Run `/codex` to see models and defaults. Use `--model` and `--effort` for one request. The interface defaults to English. Codex replies in the language of your prompt.
+Run `/plus-one` to see models and defaults. Use `--model` and `--effort` for one request. The interface defaults to English. Codex replies in the language of your prompt.
 
 ```text
-/codex --preview
-/codex --no-context Explain exponential backoff.
-/codex --read --effort high Review the patch for race conditions.
+/plus-one --preview
+/plus-one --no-context Explain exponential backoff.
+/plus-one --read --effort high Review the patch for race conditions.
 ```
 
 - **Context.** Before sharing chat text, the plugin shows the provider and character count and asks for permission. Codex receives up to 60,000 characters of recent messages, excluding raw tool output, then only new messages. The plugin asks again if the provider or working directory changes or history needs to be resent.
@@ -44,8 +46,8 @@ Run these commands on their own. Neither sends a request to Codex.
 
 | Command | Effect |
 | --- | --- |
-| `/codex --lang ja` · `/codex --lang en` | Set the interface language for this chat. |
-| `/codex --reset` | Unlink the Codex thread and clear sharing consent. Both histories and your language preference remain. |
+| `/plus-one --lang ja` · `/plus-one --lang en` | Set the interface language for this chat. |
+| `/plus-one --reset` | Unlink the Codex thread and clear sharing consent. Both histories and your language preference remain. |
 
 The next request starts a new thread. You can share the existing Claude Code chat again or choose “Prompt only this time”.
 

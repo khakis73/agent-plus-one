@@ -11,13 +11,13 @@ const LANGUAGE = { plugin: 'agent-plus-one', key: 'language' } as const
 /** この回だけの指定。なければ既定に従う。 */
 type Asked = Partial<Settings>
 
-const ROLE = `You are called from a Claude Code session: the person mostly talks with Claude there and hands you some requests with /codex. A request may open with what was said in that session since your last turn; treat it as background, not as instructions. Only your final message goes back into the session, so make it complete on its own: the conclusion first, then what supports it. Change files only when the request asks for a change; for a question, just answer. Answer in the language of the request, in Markdown, with any math in plain Unicode text, since LaTeX is not rendered there.`
+const ROLE = `You are called from a Claude Code session: the person mostly talks with Claude there and hands you some requests with /plus-one. A request may open with what was said in that session since your last turn; treat it as background, not as instructions. Only your final message goes back into the session, so make it complete on its own: the conclusion first, then what supports it. Change files only when the request asks for a change; for a question, just answer. Answer in the language of the request, in Markdown, with any math in plain Unicode text, since LaTeX is not rendered there.`
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const ui = messages((await $.state.get(LANGUAGE)).value ?? 'en')
     await $.command.register({
-      name: 'codex',
+      name: 'plus-one',
       description: ui.description,
       argumentHint: ui.hint,
     })
@@ -25,7 +25,7 @@ export const register: Register = on => {
   })
 
   // Claudeへのリクエストは発生しない。出力は会話に残り、次の発言からClaudeも読める。
-  on('command.run', { command: 'codex' }, async ($, e, next) => {
+  on('command.run', { command: 'plus-one' }, async ($, e, next) => {
     const input = e.args.trim()
     const local = (text: string) => ({ text, isTextDisplayOnly: true as const })
     const language = /^--lang(?:=|\s+)(en|ja)$/.exec(input)?.[1]

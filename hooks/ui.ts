@@ -9,7 +9,7 @@ export function messages(language: Language) {
     : '[--read] [--no-context] [--preview] [--model NAME] [--effort LEVEL] PROMPT'
   return {
     hint,
-    usage: [`/codex ${hint}`, '/codex --reset', '/codex --lang en|ja'].map(line => '`' + line + '`').join('\n\n'),
+    usage: [`/plus-one ${hint}`, '/plus-one --reset', '/plus-one --lang en|ja'].map(line => '`' + line + '`').join('\n\n'),
     description: ja ? 'Claude Code の会話から Codex に相談や実装を依頼する' : 'Ask Codex a question or delegate work in this chat',
     languageSet: ja ? 'この会話の表示言語を日本語にしました。' : 'The plugin will use English in this chat.',
     invalidLanguage: ja ? '表示言語には en または ja を指定してください。' : 'Choose en or ja for the interface language.',
@@ -38,8 +38,8 @@ export function messages(language: Language) {
     reuse: ja ? '以前に共有した会話を含む Codex スレッドを使いますか？' : 'Use the Codex thread containing previously shared messages?',
     provider: ja ? 'Codex に設定されたモデル提供元' : 'Configured Codex provider',
     target: (provider: string, cwd: string) => ja ? `送信先は ${provider}、作業場所は ${cwd} です。` : `Provider: ${provider}\nDirectory: ${cwd}`,
-    sharing: ja ? '以降もこの会話の新しい発言を /codex の実行時に送ります。秘密情報は自動で伏せられません。' : 'Future /codex requests will include new messages in this chat. Secrets are not redacted.',
-    sharingTip: ja ? '「今回は依頼文だけ」は一時スレッドを使います。内容を先に確認するには、中止して /codex --preview を実行してください。' : '“Prompt only this time” uses a temporary thread. To inspect the messages first, cancel and run /codex --preview.',
+    sharing: ja ? '以降もこの会話の新しい発言を /plus-one の実行時に送ります。秘密情報は自動で伏せられません。' : 'Future /plus-one requests will include new messages in this chat. Secrets are not redacted.',
+    sharingTip: ja ? '「今回は依頼文だけ」は一時スレッドを使います。内容を先に確認するには、中止して /plus-one --preview を実行してください。' : '“Prompt only this time” uses a temporary thread. To inspect the messages first, cancel and run /plus-one --preview.',
     preview: ja ? 'プレビュー（未送信）' : 'Preview (not sent)',
     noContext: ja ? '会話と過去の Codex スレッドは使いません。' : 'No chat history or previous Codex thread will be used.',
     count: (n: number) => ja ? `追加する会話は ${n} 文字です。` : `Chat text to include: ${n} characters.`,

@@ -1,7 +1,7 @@
 {
   "name": "agent-plus-one",
   "displayName": "Agent +1",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ask Codex to review or implement changes from Claude Code and keep the reply in your chat.",
   "author": {
     "name": "khakis73"

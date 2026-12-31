@@ -38,13 +38,13 @@ text { font: 13.3px ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans 
 <text x="24" y="172" textLength="256">  retry errors known to be safe.</text>
 </g>
 <g class="read">
-<text x="24" y="204" class="prompt" textLength="728">❯ /codex --read Given what I just told Claude, is retry.ts safe to use? Answer in two short</text>
+<text x="24" y="204" class="prompt" textLength="752">❯ /plus-one --read Given what I just told Claude, is retry.ts safe to use? Answer in two short</text>
 <text x="24" y="225" class="prompt" textLength="96">  sentences.</text>
 </g>
 <g class="dialog">
 <text x="24" y="257" textLength="472">Share 472 characters from this Claude Code chat with Codex?</text>
 <text x="24" y="289" class="foot" textLength="128">Provider: openai</text>
-<text x="24" y="310" class="foot" textLength="704">Future /codex requests will include new messages in this chat. Secrets are not redacted.</text>
+<text x="24" y="310" class="foot" textLength="728">Future /plus-one requests will include new messages in this chat. Secrets are not redacted.</text>
 <text x="24" y="342" class="pick" textLength="184">❯ 1. Share in this chat</text>
 <text x="24" y="363" textLength="208">  2. Prompt only this time</text>
 <text x="24" y="384" textLength="88">  3. Cancel</text>
@@ -58,7 +58,7 @@ text { font: 13.3px ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans 
 <text x="24" y="310" class="foot" textLength="384">— Codex · gpt-6.3-astra · high · Read-only · 14s</text>
 </g>
 <g class="fix">
-<text x="24" y="342" class="prompt" textLength="624">❯ /codex Fix that in retry.ts with the smallest change. Reply in one sentence.</text>
+<text x="24" y="342" class="prompt" textLength="648">❯ /plus-one Fix that in retry.ts with the smallest change. Reply in one sentence.</text>
 </g>
 <g class="wait2">
 <text x="24" y="374" class="foot" textLength="144">Codex is thinking…</text>

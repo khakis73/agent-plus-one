@@ -5,11 +5,12 @@ import type { UI } from './ui'
 
 const CONVERSATION_LIMIT = 60_000
 
+const OWN_COMMAND = /<command-name>\/(plus-one|codex)<\/command-name>/
 const NOT_SPOKEN = /<(system-reminder|local-command-caveat)>[\s\S]*?<\/\1>/g
 
 /**
  * seenより後の発言を集める。ツールの実行結果（ファイルやメールの中身など）は含めない。
- * /codexの行も除く。Codexは自分のスレッドで覚えているため。
+ * /plus-oneの行も除く。Codexは自分のスレッドで覚えているため。/codexはv0.1.0での名前で、古い会話に残っている。
  */
 export async function wordsAfter($: EngineInterface, ui: UI, seen: string | undefined): Promise<{ words: string; omitted: number; seen?: string; reset: boolean }> {
   let rows = await $.session.messages(seen ? { after: seen } : { last: 4096 })
@@ -20,7 +21,7 @@ export async function wordsAfter($: EngineInterface, ui: UI, seen: string | unde
 
   const words = rows.flatMap(({ role, text }) => {
     const spoken = text.replace(NOT_SPOKEN, '').trim()
-    if (!spoken || spoken.includes('<command-name>/codex</command-name>')) return []
+    if (!spoken || OWN_COMMAND.test(spoken)) return []
     // Claude Code inserts this placeholder after a local command with no model reply.
     if (role === 'assistant' && spoken === 'No response requested.') return []
     return [`${role === 'user' ? 'User' : 'Claude'}: ${spoken}`]

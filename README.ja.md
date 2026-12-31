@@ -14,7 +14,7 @@ Codex は、共有された会話から決済 API の話を把握しています
 
 ## 導入
 
-[Claude Code](https://code.claude.com/docs/en/plugins/mods/overview) 2.1.287 以降と、ログイン済みの [Codex CLI](https://github.com/openai/codex) が必要です。macOS 版 ChatGPT アプリに同梱の CLI も使えます。macOS の Claude Code 2.1.337 と Codex CLI 0.180.0-alpha.5.1 で動作確認しています。
+[Claude Code](https://code.claude.com/docs/en/plugins/mods/overview) 2.1.287 以降と、ログイン済みの [Codex CLI](https://github.com/openai/codex) が必要です。macOS 版 ChatGPT アプリに同梱の CLI も使えます。macOS の Claude Code 2.1.358 と Codex CLI 0.180.0-alpha.5.1 で動作確認しています。
 
 次のコマンドを実行し、作業したいプロジェクトで Claude Code を起動します。
 
@@ -22,14 +22,16 @@ Codex は、共有された会話から決済 API の話を把握しています
 claude plugin install agent-plus-one --marketplace khakis73/agent-plus-one
 ```
 
+v0.1.0 でのコマンド名は `/codex` でした。
+
 ## 使い方
 
-`/codex` だけでモデル一覧と既定値を表示します。`--model` と `--effort` はその依頼だけに適用されます。表示言語の既定は英語です。Codex は依頼文の言語で回答します。
+`/plus-one` だけでモデル一覧と既定値を表示します。`--model` と `--effort` はその依頼だけに適用されます。表示言語の既定は英語です。Codex は依頼文の言語で回答します。
 
 ```text
-/codex --preview
-/codex --no-context 指数バックオフとは？
-/codex --read --effort high この修正で競合が起きないか確認して
+/plus-one --preview
+/plus-one --no-context 指数バックオフとは？
+/plus-one --read --effort high この修正で競合が起きないか確認して
 ```
 
 - **会話の共有**　初めて発言を送るときに、送信先と文字数を表示します。共有すると、初回は直近の発言を最大6万文字、以降は新しい発言を送ります。ツール出力は除きます。送信先や作業場所が変わったとき、履歴を送り直すときは再確認します。
@@ -44,8 +46,8 @@ claude plugin install agent-plus-one --marketplace khakis73/agent-plus-one
 
 | コマンド | 動作 |
 | --- | --- |
-| `/codex --lang ja` · `/codex --lang en` | 表示言語を日本語・英語に変更します。 |
-| `/codex --reset` | Codex との紐付けと共有許可を解除します。両方の履歴と言語設定は残ります。 |
+| `/plus-one --lang ja` · `/plus-one --lang en` | 表示言語を日本語・英語に変更します。 |
+| `/plus-one --reset` | Codex との紐付けと共有許可を解除します。両方の履歴と言語設定は残ります。 |
 
 リセット後は新しいスレッドを使います。Claude Code の会話を再共有するか、「今回は依頼文だけ」を選べます。
 
