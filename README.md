@@ -1,3 +1,5 @@
+<img src="docs/icon.svg" width="96" height="96" alt="">
+
 # Agent +1
 
 [日本語](README.ja.md)

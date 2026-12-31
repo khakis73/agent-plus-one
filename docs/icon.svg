@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="Agent +1">
+  <rect x="1" y="1" width="94" height="94" rx="21" fill="#1E2340" stroke="#454E7C" stroke-width="2"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M22.5 39H46.5M34.5 27V51M64.5 33L73.5 27V51" stroke="#FFC83D" stroke-width="9"/>
+    <path d="M37 65Q49 76 61 65" stroke="#F6F1E4" stroke-width="7"/>
+  </g>
+</svg>
