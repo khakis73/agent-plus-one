@@ -1,0 +1,8 @@
+{
+  "name": "khakis73-plugins",
+  "description": "Use Codex in Claude Code with a shared conversation and interactive approvals.",
+  "owner": { "name": "khakis73" },
+  "plugins": [
+    { "name": "agent-plus-one", "source": "./" }
+  ]
+}
