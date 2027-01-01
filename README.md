@@ -63,6 +63,18 @@ Then create `~/.codex/agent-plus-one/config.json`:
 
 Run `$plus-one --check` to see whether it is set up and which account pays. It calls no model. For Linux, environment variables and subscriptions, see [other ways to sign in](docs/claude-code-from-codex.md#api-key).
 
+## Usage
+
+`/plus-one` takes options before the prompt. With `$plus-one`, name the model or effort in the request itself. Either way it applies to that request only.
+
+```text
+/plus-one --model gpt-6.3-astra --effort high What is the weakest part of this design?
+/plus-one --read --no-context Any race conditions in src/queue.ts?
+$plus-one Use Opus at high effort. What is the weakest part of this design?
+```
+
+`/plus-one` on its own lists the models you can choose. See [all options](docs/codex-from-claude-code.md#options) and how to change the default model for [`/plus-one`](docs/codex-from-claude-code.md#default-model) and [`$plus-one`](docs/claude-code-from-codex.md#model-and-effort).
+
 ## Good to know
 
 - **You decide what is shared.** The plugin asks before it first sends chat text, and leaves out raw tool output. Later requests send only new messages. Secrets are not redacted.

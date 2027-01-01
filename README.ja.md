@@ -63,6 +63,18 @@ security add-generic-password -a "$USER" -s agent-plus-one -w
 
 `$plus-one --check` で、設定できているかと、料金がかかるアカウントを確認できます。モデルは呼びません。Linux、環境変数、サブスクについては[ほかの認証方法](docs/claude-code-from-codex.ja.md#api-キー)を見てください。
 
+## 使い方
+
+`/plus-one` は、依頼文の前に引数を付けます。`$plus-one` は、モデルやエフォートを依頼文の中で指定します。どちらも、その依頼だけに適用されます。
+
+```text
+/plus-one --model gpt-6.3-astra --effort high この設計の弱点を指摘して
+/plus-one --read --no-context src/queue.ts に競合はない？
+$plus-one Opus の effort high で、この設計の弱点を指摘して
+```
+
+`/plus-one` だけを実行すると、選べるモデルを表示します。[引数の一覧](docs/codex-from-claude-code.ja.md#引数)と、既定のモデルの変え方（[`/plus-one`](docs/codex-from-claude-code.ja.md#既定のモデル)、[`$plus-one`](docs/claude-code-from-codex.ja.md#モデルとエフォート)）もあります。
+
 ## 知っておいてほしいこと
 
 - **共有するかはあなたが決めます。** 会話を初めて送る前に確認します。ツールの生の出力は送りません。以降の依頼では新しい発言だけを送ります。秘密情報は自動で伏せられません。

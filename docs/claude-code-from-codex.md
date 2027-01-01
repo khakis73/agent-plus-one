@@ -48,7 +48,27 @@ $plus-one Read src/ and look for race conditions.
 $plus-one Fix the bug we just discussed.
 ```
 
-Codex picks the access the request needs: none for a question, reading the workspace, or reading plus edits and commands. Name a model or effort in the request to change it for that request.
+Codex picks the access the request needs: none for a question, reading the workspace, or reading plus edits and commands.
+
+### Model and effort
+
+Name them in the request. They apply to that request only. The effort can be low, medium, high, xhigh or max.
+
+```text
+$plus-one Use Opus at high effort. What is the weakest part of this design?
+```
+
+Otherwise Claude Code's own defaults apply. With Claude Code 2.1.358 these were Opus 5.6 with an API key or Bedrock, and Sonnet 5.6 with a subscription sign-in, all at medium effort. They may change with the version or your plan.
+
+To change the default model, set `ANTHROPIC_MODEL` in `~/.codex/.env` and restart the app. The `model` in `~/.claude/settings.json` is not used. There is no setting for the default effort.
+
+```sh
+ANTHROPIC_MODEL=claude-opus-5-6
+```
+
+On Bedrock, use a Bedrock model ID. `$plus-one` has no options other than `--check`.
+
+### Details
 
 - **Context.** The first time, a form asks whether to share this chat. Claude Code receives up to 60,000 characters of what you and Codex said, excluding tool output, then only new messages. You can read the text first. “task only” sends just the request. You are asked again if the workspace or Claude's provider changes, or the chat is rolled back. Secrets are not redacted.
 - **Chats without a local log.** Some chats in the ChatGPT app leave no log on your computer, so the plugin cannot read them. Codex then writes down what Claude needs to know, and a form shows you that text each time before it is sent. It is Codex's account, so it may be incomplete.
