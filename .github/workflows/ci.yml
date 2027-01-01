@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, plus-one]
   pull_request:
 
 permissions:
@@ -18,6 +18,21 @@ jobs:
       # The tests use a stand-in for the Codex server, so no sign-in is needed.
       - run: claude plugin test .
       - run: claude plugin validate . --strict
-      - name: Check that the version sent to Codex matches plugin.json
+      - name: Check that every version matches plugin.json
         run: |
-          grep -F "version: '$(jq -r .version .claude-plugin/plugin.json)'" hooks/client.ts
+          version=$(jq -r .version .claude-plugin/plugin.json)
+          grep -F "version: '$version'" hooks/client.ts
+          grep -F "\"version\": \"$version\"" codex/server.py
+          test "$version" = "$(jq -r .version codex/.codex-plugin/plugin.json)"
+
+  codex-side:
+    runs-on: ubuntu-24.04 # later images have no Python 3.9
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.9' # the oldest version the README promises
+      - run: npm install -g @anthropic-ai/claude-code @openai/codex
+      # Real Codex and Claude Code CLIs against a local stand-in for the API, so no sign-in is needed.
+      - run: python3 tests/test_e2e.py

@@ -1,0 +1,27 @@
+{
+  "name": "agent-plus-one",
+  "version": "0.3.0",
+  "description": "Hand work to Claude Code from Codex and approve each of its edits and commands yourself.",
+  "author": {
+    "name": "khakis73"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/khakis73/agent-plus-one",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Agent +1",
+    "shortDescription": "Bring Claude Code into this chat",
+    "longDescription": "Hand a question, a review or a change to the Claude Code installed on your machine. It can use this chat after you agree, and every edit and command it proposes waits for your approval.",
+    "developerName": "khakis73",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/khakis73/agent-plus-one",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/logo.png",
+    "brandColor": "#1E2340"
+  }
+}

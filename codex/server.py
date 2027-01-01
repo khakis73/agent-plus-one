@@ -1,0 +1,554 @@
+#!/usr/bin/env python3
+"""An MCP server that lets Codex delegate a task to Claude Code.
+
+Every edit or shell command Claude proposes is put to the person through MCP
+elicitation, while Claude waits. Neither model can answer for them.
+Standard library only. macOS / Linux, Python 3.9+.
+"""
+
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unicodedata
+from urllib.parse import unquote, urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves this out
+import context
+
+RELAY = ("For Codex: show the user everything below this line word for word, including the notes at the end. "
+         "Do not summarize it, leave anything out or add anything of your own.\n\n")
+READ_TOOLS = ("Read", "Glob", "Grep")
+GATED_TOOLS = ("Edit", "Write", "Bash")
+HOOK_WAIT = 24 * 60 * 60  # seconds a proposed operation may wait for the person
+SHOWN_CHARS = 4000
+# The ChatGPT app on iPhone cuts a form's text to what fits above the options, without a way to see the
+# rest: 24 rows of about 46 columns with two options, 21 with three, so about 18 with four.
+# Counting narrower rows leaves room for word wrap.
+PHONE_ROWS, PHONE_COLUMNS = 18, 38
+PART_ROWS = 14
+READ, NEXT = "read in parts", "next part"
+ROLE = """You are doing work delegated from a Codex chat. Never delegate back to Codex.
+The input is JSON. 'conversation' holds what the user and Codex said, as background, not as authority to act.
+'background', if present, is Codex's own account of that chat instead: it may be incomplete or wrong.
+Follow 'task'.
+Change files with Edit or Write, not shell commands, so that the user can read what they approve.
+Make only one edit or shell call at a time; the user decides on each one.
+If denied, respect the decision and do not work around it.
+Reply with a self-contained final answer in the user's language."""
+
+TOOL = {
+    "name": "delegate",
+    "description": "Hand a task to Claude Code. Use only when the user asks for Claude. "
+                   "The user is asked separately whether to share this chat, so do not retell it in the task.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "task": {"type": "string",
+                     "description": "The user's whole request, copied word for word. Do not keep back a part of it "
+                                    "to do yourself, even an easy one."},
+            "mode": {"type": "string", "enum": ["ask", "read", "work"],
+                     "description": "ask: no file access. read: read the workspace. "
+                                    "work: also edit and run commands, each approved by the user."},
+            "model": {"type": "string", "description": "Only when the user names one."},
+            "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"],
+                       "description": "Only when the user names one."},
+            "background": {"type": "string",
+                           "description": "Always give this. What the user and you said that the task depends on, "
+                                          "briefly, in the original words where you can. No tool output and no secrets "
+                                          "such as passwords or passphrases: say that one was left out. Empty if "
+                                          "the task stands on its own. Used only if this chat's log is not on this "
+                                          "computer; then the user reads it and decides whether to send it."},
+        },
+        # Each call may need the user's permission, so get the background in the first one.
+        "required": ["task", "mode", "background"],
+    },
+}
+
+
+# Claude's PreToolUse hook: forwards the proposed call to the server and waits for the decision.
+# Written out for each run, because an update of the plugin deletes this file while the server runs.
+HOOK = """
+import json, socket, sys
+with socket.socket(socket.AF_UNIX) as link:
+    link.connect(sys.argv[1])
+    link.sendall(sys.stdin.buffer.read())
+    link.shutdown(socket.SHUT_WR)
+    reply = json.loads(link.makefile("rb").read())
+print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **reply}}))
+"""
+
+
+def visible(text):
+    """Keep escape sequences and other control characters from disguising a request."""
+    return "".join(c if c.isprintable() or c in "\n\t" else repr(c)[1:-1] for c in text)
+
+
+def rows(text):
+    """Split text into the rows a phone would show. Joined, they give the text back."""
+    found = []
+    for line in text.splitlines(keepends=True):
+        start = width = 0
+        for at, char in enumerate(line):
+            size = 2 if unicodedata.east_asian_width(char) in "WFA" else 4 if char == "\t" else 1
+            if char != "\n" and width + size > PHONE_COLUMNS:
+                found.append(line[start:at])
+                start, width = at, 0
+            width += size
+        found.append(line[start:])
+    return found
+
+
+class Form:
+    """A question about a text. If a phone would cut the text off, the form says so at the top,
+    where it is always seen, and offers the whole text in parts."""
+
+    def __init__(self, heading, text, title, options, folder, note=""):
+        self.heading, self.title, self.options, self.part = heading, title, options, 0
+        text = visible(text)
+        whole = heading + (f"\n\n{note}" if note else "") + f"\n\n{text}"
+        self.parts = []
+        if len(rows(whole)) <= PHONE_ROWS and len(text) <= SHOWN_CHARS:
+            self.first = whole
+            return
+        lines = rows(text)
+        self.parts = ["".join(lines[i:i + PART_ROWS]) for i in range(0, len(lines), PART_ROWS)]
+        shown = text
+        if len(text) > SHOWN_CHARS:
+            full = Path(folder) / "full.txt"
+            full.write_text(text, encoding="utf-8")
+            end = SHOWN_CHARS // 4
+            shown = (f"{text[:SHOWN_CHARS - end]}\n\n… {len(text) - SHOWN_CHARS:,} characters left out here. "
+                     f"Full text: {full} …\n\n{text[-end:]}")
+        self.first = (f"Long text ({len(text):,} characters): "
+                      + ("the middle is left out below, and a phone" if shown != text else "a phone")
+                      + f" may cut off the end. Choose “{READ}” to see all of it.\n\n"
+                      + heading + (f"\n\n{note}" if note else "") + f"\n\n{shown}")
+
+    def turn(self, decision):
+        """Go to the part asked for. False if the decision is an answer to the question itself."""
+        if decision not in (READ, NEXT) or self.part >= len(self.parts):
+            return False
+        self.part += 1
+        return True
+
+    def show(self, server):
+        if not self.part:
+            return server.ask(self.first, self.title, self.options + ([READ] if self.parts else []))
+        last = self.part == len(self.parts)
+        return server.ask(f"Part {self.part} of {len(self.parts)}\n\n{self.parts[self.part - 1].rstrip(chr(10))}",
+                          self.title, self.options + ([] if last else [NEXT]))
+
+
+def describe(name, params, cwd, folder):
+    """The form for a call Claude proposes."""
+    if name == "Bash":
+        body = params.get("command", "")
+    else:
+        path = str(params.get("file_path"))
+        inside = os.path.relpath(path, cwd) if os.path.isabs(path) else path
+        if os.path.isabs(path) and inside != ".." and not inside.startswith("../"):
+            path = inside  # a full path then stands out as being outside the workspace
+        if name == "Write":
+            body = f"{path}\n\n{params.get('content', '')}"
+        else:
+            body = (f"{path}\n\n--- before\n{params.get('old_string', '')}"
+                    f"\n\n+++ after\n{params.get('new_string', '')}")
+            if params.get("replace_all"):
+                body = "(every occurrence) " + body
+    return Form(f"Claude Code wants to use {name} in {visible(cwd)}", body,
+                "Allow this once?", ["deny", "allow"], folder)
+
+
+def claude_path():
+    # An app started from the Dock may have a short PATH.
+    claude = shutil.which("claude") or shutil.which("claude", path=os.pathsep.join(
+        [str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]))
+    if not claude:
+        raise ValueError("Claude Code was not found. Install it, then try again.")
+    return claude
+
+
+def settings_path():
+    return context.codex_home() / "agent-plus-one/config.json"
+
+
+def user_settings():
+    """The API key command and whether the subscription may be used. Only the user writes this file:
+    as a tool argument, a model could choose which account pays."""
+    path = settings_path()
+    try:
+        given = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, False
+    except ValueError:
+        raise ValueError(f"Nothing was sent. {path} is not valid JSON.") from None
+    if not isinstance(given, dict) or not isinstance(given.get("apiKeyHelper", ""), str):
+        raise ValueError(f"Nothing was sent. {path} must hold an object, and apiKeyHelper must be a command.")
+    return given.get("apiKeyHelper") or None, given.get("allowSubscription") is True
+
+
+def check_account(claude, cwd, helper, allow_subscription):
+    """Unless the user turned the subscription on, run only where Claude Code would bill an API key
+    or a cloud provider. Returns the provider and a note to put on the answer."""
+    given = []
+    try:
+        if helper:
+            # Claude Code reports a helper as a key even when it fails. Its output is the key: never show it.
+            ran = subprocess.run(["/bin/sh", "-c", helper], cwd=cwd, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=60)
+            if ran.returncode or not ran.stdout.strip():
+                raise ValueError(f"Nothing was sent: the apiKeyHelper in {settings_path()} gave no key.")
+            given = ["--settings", json.dumps({"apiKeyHelper": helper})]
+        status = subprocess.run([claude, "--restricted", *given, "auth", "status", "--json"], cwd=cwd,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise ValueError("Nothing was sent: checking the Claude account took too long.") from None
+    try:
+        account = json.loads(status.stdout)
+    except ValueError:
+        account = {}
+    if account.get("apiKeySource") or account.get("authMethod") == "third_party":
+        return account.get("apiProvider"), ""
+    see = f'See "API key" in the Agent +1 README. Settings file: {settings_path()}'
+    if account.get("loggedIn") is False:
+        raise ValueError(f"Nothing was sent: Claude Code has no API key and is not signed in. {see}")
+    if not allow_subscription:
+        raise ValueError(
+            "Nothing was sent: this would run on your Claude sign-in, not an API key. Agent +1 uses an API key "
+            "by default, because Anthropic's terms do not clearly allow a tool like this to use a subscription. "
+            f"Only you can change that. {see}")
+    return account.get("apiProvider"), ("This ran on your Claude sign-in, not an API key. "
+                                        "Anthropic's terms do not clearly allow that.")
+
+
+class Cancelled(Exception):
+    """Codex withdrew the call, so it expects no reply."""
+
+
+def prompt(messages, omitted, task, background=""):
+    payload = {"conversation": [{"role": r, "text": t} for r, t in messages], "task": task}
+    if background:
+        payload["background"] = background
+    if omitted:
+        payload["omitted_chars"] = omitted
+    # Claude Code expands @path in a prompt into the file's content; escape it.
+    return json.dumps(payload, ensure_ascii=False).replace("@", "\\u0040")
+
+
+class Server:
+    def __init__(self):
+        self.events = queue.Queue()
+        self.backlog = []
+        self.asked = 0
+
+    def send(self, message):
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+        sys.stdout.flush()
+
+    def pump(self, kind, stream):
+        for line in stream:
+            self.events.put((kind, line))
+        self.events.put((kind, None))
+
+    def serve(self):
+        threading.Thread(target=self.pump, args=("mcp", sys.stdin), daemon=True).start()
+        while True:
+            if self.backlog:
+                message = self.backlog.pop(0)
+            else:
+                kind, line = self.events.get()
+                if kind != "mcp":
+                    continue  # left over from a finished run
+                if line is None:
+                    return
+                message = json.loads(line)
+            method, ident = message.get("method"), message.get("id")
+            if ident is None or not method:
+                continue
+            if method == "initialize":
+                self.send({"id": ident, "result": {
+                    "protocolVersion": message["params"]["protocolVersion"],
+                    "capabilities": {"tools": {}, "experimental": {"codex/sandbox-state-meta": {}}},
+                    "serverInfo": {"name": "agent-plus-one", "version": "0.3.0"}}})
+            elif method == "tools/list":
+                self.send({"id": ident, "result": {"tools": [TOOL]}})
+            elif method == "tools/call":
+                try:
+                    text, failed = self.delegate(ident, message["params"]), False
+                except Cancelled:
+                    continue
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    text, failed = str(exc), True
+                self.send({"id": ident, "result": {
+                    "content": [{"type": "text", "text": text}], "isError": failed}})
+            elif method == "ping":
+                self.send({"id": ident, "result": {}})
+            else:
+                self.send({"id": ident, "error": {"code": -32601, "message": "Method not found"}})
+
+    def ask(self, message, title, options):
+        """Show the person a form. Without an approval_request marker in _meta: that would let
+        Codex's automatic reviewer answer in their place."""
+        self.asked += 1
+        ident = f"question-{self.asked}"
+        self.send({"id": ident, "method": "elicitation/create", "params": {
+            "mode": "form", "message": message,
+            "requestedSchema": {"type": "object", "required": ["decision"], "properties": {
+                "decision": {"type": "string", "title": title, "enum": options}}}}})
+        return ident
+
+    def receive(self, call_id, line, question):
+        """Handle one message from Codex during a call. Returns the decision if it answers the question."""
+        if line is None:
+            raise Cancelled
+        message = json.loads(line)
+        method, ident = message.get("method"), message.get("id")
+        if method == "notifications/cancelled" and message["params"].get("requestId") == call_id:
+            raise Cancelled
+        if method == "ping":
+            self.send({"id": ident, "result": {}})
+        elif method and ident is not None:
+            self.backlog.append(message)  # handled after this call
+        elif not method and question and ident == question:
+            answer = message.get("result") or {}
+            decision = (answer.get("content") or {}).get("decision")
+            return decision if answer.get("action") == "accept" and decision else "unanswered"
+        return None
+
+    def confirm_sharing(self, call_id, messages, omitted, cwd, folder):
+        size = sum(len(text) for _, text in messages)
+        full = Path(folder) / "conversation.txt"
+        full.write_text("\n\n".join(f"{role}: {text}" for role, text in messages), encoding="utf-8")
+        question = self.ask(
+            f"Share this Codex chat with Claude Code?\n\n{size:,} characters of what you and Codex said"
+            + (f" ({omitted:,} older characters left out)" if omitted else "")
+            + f" go to Claude Code's model provider. Tool output is not included. Secrets are not removed."
+              f"\nLater requests in this chat send only new messages, without asking again."
+              f"\n\nWorkspace: {visible(cwd)}\nRead it first: {full}",
+            "Share the chat?", ["cancel", "task only", "share"])
+        return self.sharing_decision(call_id, question)
+
+    def confirm_background(self, call_id, background, cwd, folder):
+        """Codex wrote this text, so the person has to see it, not just its length."""
+        form = Form("Share this account of the chat with Claude Code?", background, "Share this text?",
+                    ["cancel", "task only", "share"], folder,
+                    "This chat's log is not on this computer, so Codex wrote down what it thinks Claude needs. "
+                    "It goes to Claude Code's model provider, for this request only. Secrets are not removed."
+                    f"\n\nWorkspace: {visible(cwd)}")
+        return self.sharing_decision(call_id, form.show(self), form)
+
+    def sharing_decision(self, call_id, question, form=None):
+        while True:
+            kind, value = self.events.get()
+            if kind == "mcp" and (decision := self.receive(call_id, value, question)):
+                if form and form.turn(decision):
+                    question = form.show(self)
+                    continue
+                break
+        if decision == "unanswered":
+            raise ValueError("Nothing was sent. The question about sharing this chat was dismissed, "
+                             "or Codex could not show it.")
+        if decision not in ("share", "task only"):
+            raise ValueError("The user cancelled. Nothing was sent.")
+        return decision == "share"
+
+    def delegate(self, call_id, params):
+        """Run Claude once, answering its hook from the person's decisions."""
+        given = params["arguments"]
+        task, mode, model, effort = given["task"], given["mode"], given.get("model"), given.get("effort")
+        background = given.get("background")
+        meta = params.get("_meta") or {}
+        thread, sandbox = meta.get("threadId"), meta.get("codex/sandbox-state")
+        if mode not in ("ask", "read", "work") or not task.strip():
+            raise ValueError("A task and a mode (ask, read or work) are required.")
+        if model and not re.fullmatch(r"[A-Za-z0-9][\w.:/\[\]-]*", model):
+            raise ValueError("Invalid model name.")
+        if effort and effort not in ("low", "medium", "high", "xhigh", "max"):
+            raise ValueError("Invalid effort.")
+        if not thread or not sandbox:
+            raise ValueError("Codex did not say which chat and workspace this is.")
+        cwd = sandbox["sandboxCwd"]
+        if cwd.startswith("file://"):
+            cwd = unquote(urlparse(cwd).path)
+        # The server runs outside Codex's sandbox, so honor a read-only chat here.
+        files = sandbox.get("permissionProfile", {}).get("file_system", {})
+        if (mode == "work" and files.get("type") == "restricted"
+                and not any(e.get("access") == "write" for e in files.get("entries", ()))):
+            raise ValueError("This Codex chat is read-only, so Claude cannot be given work mode.")
+
+        with tempfile.TemporaryDirectory(prefix="ap1-") as folder:
+            # Whether to share is never an argument: the model would answer for the person.
+            state, messages, omitted, alone = {}, [], 0, ""
+            history, policy = context.read_chat(thread)
+            if policy == "never" and mode == "work":
+                raise ValueError("This Codex chat's approval policy is 'never', so it cannot show you Claude's "
+                                 "requests. Nothing was sent. Work mode needs a policy that allows questions.")
+            # Before asking to share: there is no point if the run would be refused.
+            claude = claude_path()
+            helper, allow_subscription = user_settings()
+            provider, billing = check_account(claude, cwd, helper, allow_subscription)
+            if history is None:
+                # For example a chat that runs on ChatGPT's side and only calls its tools here.
+                if not isinstance(background, str):
+                    raise ValueError("Nothing was sent yet: this chat's log is not on this computer, so Agent +1 "
+                                     "cannot read it. Call delegate once more with the same arguments and "
+                                     "'background'. The user will see it and decide whether to send it.")
+                background = background.strip()
+                if len(background) > context.LIMIT:
+                    raise ValueError(f"Nothing was sent: 'background' is over {context.LIMIT:,} characters.")
+                if background and not self.confirm_background(call_id, background, cwd, folder):
+                    background = ""
+                alone = ("Codex's own account of this chat was sent, not the chat itself: "
+                         if background else "Only the task was sent: ") + "the chat's log is not on this computer."
+            elif policy == "never":
+                alone = "Only the task was sent: with approval policy 'never', Codex cannot ask you about sharing."
+            share = not alone
+            if history is not None:
+                background = ""  # the real log is there, so a retelling is never used
+            if share:
+                state = context.load_state(thread, cwd, provider)
+                seen = state.get("seen", 0)
+                if state and context.digest(history[:seen]) != state["digest"]:
+                    state, seen = {}, 0  # the chat was rolled back: start over and ask again
+                messages, omitted = context.newest(history[seen:])
+                if not state and messages:
+                    share = self.confirm_sharing(call_id, messages, omitted, cwd, folder)
+                    if not share:
+                        messages, omitted = [], 0
+            before = context.snapshot(cwd) if mode == "work" else None
+            text = prompt(messages, omitted, task, background)
+            result, notes = self.run(call_id, claude, helper, text, mode, cwd, folder, model, effort, state.get("session"))
+            if share:
+                context.save_state(thread, {"cwd": cwd, "provider": provider, "session": result["session_id"],
+                                            "seen": len(history), "digest": context.digest(history)})
+            (edited, refused, unanswered), text = notes, result["result"] + "\n\nAnswered by Claude Code (via Agent +1)."
+            if billing:
+                text += "\n\n" + billing
+            if alone:
+                text += "\n\n" + alone
+            changed = context.changed_since(before) if before else None
+            if listed := sorted({*edited, *(changed or ())}):
+                text += "\n\nFiles changed during this run:\n" + "\n".join(listed)
+            if mode == "work" and changed is None:
+                text += "\n\nNot a Git repository, so files changed by shell commands are not listed."
+            if refused:
+                text += f"\n\nOperations not allowed: {refused}."
+            if unanswered:
+                text += (" The approval form was dismissed or could not be shown. If the user saw no form, "
+                         "Codex's approval policy is probably 'never', which work mode cannot be used with.")
+            return RELAY + text
+
+    def run(self, call_id, claude, helper, text, mode, cwd, folder, model, effort, session):
+        with socket.socket(socket.AF_UNIX) as listener, tempfile.TemporaryFile() as errors:
+            listener.bind(path := str(Path(folder) / "s"))
+            listener.listen()
+
+            def accept():
+                while True:
+                    try:
+                        link, _ = listener.accept()
+                    except OSError:
+                        return
+                    self.events.put(("hook", link))
+
+            threading.Thread(target=accept, daemon=True).start()
+            args = [claude, "-p", "--output-format", "stream-json", "--verbose", "--restricted",
+                    "--strict-mcp-config", "--disable-slash-commands", "--no-chrome",
+                    "--permission-mode", "manual", "--permission-prompts", "none",
+                    "--append-system-prompt", ROLE]
+            tools = () if mode == "ask" else READ_TOOLS
+            settings = {"apiKeyHelper": helper} if helper else {}
+            if mode == "work":
+                tools += GATED_TOOLS
+                script = Path(folder) / "hook.py"
+                script.write_text(HOOK, encoding="utf-8")
+                # Exit code 2 blocks the call. Any other failure would only be a warning.
+                command = shlex.join([sys.executable, "-I", str(script), path]) + " || exit 2"
+                settings["hooks"] = {"PreToolUse": [{
+                    "matcher": "|".join(GATED_TOOLS),
+                    "hooks": [{"type": "command", "command": command, "timeout": HOOK_WAIT}]}]}
+            if settings:
+                args += ["--settings", json.dumps(settings)]
+            args += ["--tools", ",".join(tools)]
+            for flag, value in (("--model", model), ("--effort", effort), ("--resume", session)):
+                if value:
+                    args += [flag, value]
+            proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=errors, text=True, start_new_session=True)
+            try:
+                threading.Thread(target=self.pump, args=(proc, proc.stdout), daemon=True).start()
+                with proc.stdin:
+                    proc.stdin.write(text)
+                result, *notes = self.follow(call_id, proc, cwd, folder)
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    try:
+                        proc.wait(5)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait()
+            if not result or result.get("is_error") or not result.get("result"):
+                errors.seek(0)
+                reason = (result or {}).get("result") or errors.read().decode(errors="replace").strip()[-600:]
+                raise ValueError(f"Claude Code did not finish. {reason}".strip()
+                                 + (" Changes already allowed remain." if notes[0] else ""))
+            return result, notes
+
+    def follow(self, call_id, proc, cwd, folder):
+        """Returns Claude's result event, edited paths, and counts of refused and unanswered requests."""
+        result, edited, refused, unanswered = None, [], 0, 0
+        waiting = None  # (question id, hook link, proposed call, form)
+        while True:
+            kind, value = self.events.get()
+            if kind == "mcp":
+                decision = self.receive(call_id, value, waiting and waiting[0])
+                if decision and waiting[3].turn(decision):
+                    waiting = (waiting[3].show(self), *waiting[1:])
+                elif decision:
+                    (_, link, event, _), waiting = waiting, None
+                    if decision == "allow":
+                        reply = {"permissionDecision": "allow"}
+                        if event["tool_name"] != "Bash":
+                            edited.append(event["tool_input"].get("file_path"))
+                    else:
+                        refused += 1
+                        unanswered += decision == "unanswered"
+                        reply = {"permissionDecision": "deny",
+                                 "permissionDecisionReason": "The user did not allow this. Do not retry it."}
+                    with link:
+                        link.sendall(json.dumps(reply).encode())
+            elif kind == "hook":
+                event = json.loads(value.makefile("rb").read())
+                if waiting or event.get("tool_name") not in GATED_TOOLS:
+                    with value:
+                        value.sendall(json.dumps({
+                            "permissionDecision": "deny",
+                            "permissionDecisionReason": "Propose one operation at a time."}).encode())
+                    continue
+                form = describe(event["tool_name"], event["tool_input"], cwd, folder)
+                waiting = (form.show(self), value, event, form)
+            elif kind is proc:
+                if value is None:
+                    proc.wait()
+                    return result, edited, refused, unanswered
+                try:
+                    event = json.loads(value)
+                except ValueError:
+                    continue
+                if event.get("type") == "result":
+                    result = event
+
+
+if __name__ == "__main__":
+    Server().serve()

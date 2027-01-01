@@ -1,0 +1,8 @@
+interface:
+  display_name: "plus-one"
+  short_description: "Runs Claude Code with your approval at each step"
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon.png"
+  brand_color: "#1E2340"
+policy:
+  allow_implicit_invocation: false

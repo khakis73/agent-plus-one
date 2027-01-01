@@ -1,8 +1,8 @@
 {
   "name": "agent-plus-one",
   "displayName": "Agent +1",
-  "version": "0.2.1",
-  "description": "Ask Codex to review or implement changes from Claude Code and keep the reply in your chat.",
+  "version": "0.3.0",
+  "description": "Ask Codex to review or implement changes from Claude Code and keep the reply in your chat. A companion plugin does the reverse from Codex.",
   "author": {
     "name": "khakis73"
   },

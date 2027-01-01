@@ -4,3 +4,4 @@
 .env.*
 !.env.example
 .claude-plugin/types/
+__pycache__/
