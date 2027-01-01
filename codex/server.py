@@ -74,6 +74,14 @@ TOOL = {
     },
 }
 
+CHECK = {
+    "name": "check",
+    "description": "Report whether Agent +1 can run Claude Code here, and which account would pay. Calls no model "
+                   "and sends nothing. Use when the user asks for --check or whether Agent +1 is set up.",
+    "inputSchema": {"type": "object", "properties": {}},
+    "annotations": {"readOnlyHint": True},
+}
+
 
 # Claude's PreToolUse hook: forwards the proposed call to the server and waits for the decision.
 # Written out for each run, because an update of the plugin deletes this file while the server runs.
@@ -199,7 +207,7 @@ def user_settings():
 
 def check_account(claude, cwd, helper, allow_subscription):
     """Unless the user turned the subscription on, run only where Claude Code would bill an API key
-    or a cloud provider. Returns the provider and a note to put on the answer."""
+    or a cloud provider. Returns the provider, where the credentials come from, and a note to put on the answer."""
     given = []
     try:
         if helper:
@@ -218,7 +226,7 @@ def check_account(claude, cwd, helper, allow_subscription):
     except ValueError:
         account = {}
     if account.get("apiKeySource") or account.get("authMethod") == "third_party":
-        return account.get("apiProvider"), ""
+        return account.get("apiProvider"), account.get("apiKeySource"), ""
     see = f'See "API key" in the Agent +1 README. Settings file: {settings_path()}'
     if account.get("loggedIn") is False:
         raise ValueError(f"Nothing was sent: Claude Code has no API key and is not signed in. {see}")
@@ -227,8 +235,59 @@ def check_account(claude, cwd, helper, allow_subscription):
             "Nothing was sent: this would run on your Claude sign-in, not an API key. Agent +1 uses an API key "
             "by default, because Anthropic's terms do not clearly allow a tool like this to use a subscription. "
             f"Only you can change that. {see}")
-    return account.get("apiProvider"), ("This ran on your Claude sign-in, not an API key. "
-                                        "Anthropic's terms do not clearly allow that.")
+    return account.get("apiProvider"), None, ("This ran on your Claude sign-in, not an API key. "
+                                              "Anthropic's terms do not clearly allow that.")
+
+
+def chat_of(params):
+    """The chat's id, its workspace, and whether the chat is read-only."""
+    meta = params.get("_meta") or {}
+    thread, sandbox = meta.get("threadId"), meta.get("codex/sandbox-state")
+    if not thread or not sandbox:
+        raise ValueError("Codex did not say which chat and workspace this is.")
+    cwd = sandbox["sandboxCwd"]
+    if cwd.startswith("file://"):
+        cwd = unquote(urlparse(cwd).path)
+    files = sandbox.get("permissionProfile", {}).get("file_system", {})
+    return thread, cwd, (files.get("type") == "restricted"
+                         and not any(e.get("access") == "write" for e in files.get("entries", ())))
+
+
+def check(params):
+    """What a request from this chat would run on. Stops before anything is sent."""
+    thread, cwd, read_only = chat_of(params)
+    lines = []
+    try:
+        claude = claude_path()
+        try:
+            version = subprocess.run([claude, "--version"], cwd=cwd, stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=60).stdout.strip()
+        except subprocess.TimeoutExpired:
+            version = ""
+        lines.append(f"Claude Code: {version or 'version unknown'}, {claude}")
+        helper, allow_subscription = user_settings()
+        provider, source, billing = check_account(claude, cwd, helper, allow_subscription)
+    except (OSError, ValueError) as exc:
+        return RELAY + "\n".join(["Agent +1 is not ready.", "", *(f"- {line}" for line in lines), f"- Problem: {exc}"])
+    if billing:
+        account = "your Claude sign-in, counted toward your subscription (not recommended)"
+    elif source:
+        account = f"an API key from {source}, billed to that key's account"
+    else:
+        account = f"{provider}, billed to your account there"
+    lines.append(f"Runs on: {account}")
+    history, policy = context.read_chat(thread)
+    if policy == "never":
+        lines.append("Edits and commands: refused, because this chat's approval policy is 'never'")
+        lines.append("This chat: not shared, for the same reason")
+    else:
+        lines.append("Edits and commands: " + ("refused, because this chat is read-only" if read_only
+                                               else "each one waits for your approval"))
+        lines.append("This chat: " + ("its log is not on this computer, so Codex writes down what Claude needs and "
+                                      "you approve the text" if history is None else "can be shared after you agree"))
+    return RELAY + "\n".join(["Agent +1 is set up.", "", *(f"- {line}" for line in lines), "",
+                              "No model was called, so whether the provider accepts the credentials was not tested. "
+                              "A short $plus-one question will show that."])
 
 
 class Cancelled(Exception):
@@ -279,12 +338,13 @@ class Server:
                 self.send({"id": ident, "result": {
                     "protocolVersion": message["params"]["protocolVersion"],
                     "capabilities": {"tools": {}, "experimental": {"codex/sandbox-state-meta": {}}},
-                    "serverInfo": {"name": "agent-plus-one", "version": "0.3.0"}}})
+                    "serverInfo": {"name": "agent-plus-one", "version": "0.4.0"}}})
             elif method == "tools/list":
-                self.send({"id": ident, "result": {"tools": [TOOL]}})
+                self.send({"id": ident, "result": {"tools": [TOOL, CHECK]}})
             elif method == "tools/call":
                 try:
-                    text, failed = self.delegate(ident, message["params"]), False
+                    call = message["params"]
+                    text, failed = check(call) if call["name"] == "check" else self.delegate(ident, call), False
                 except Cancelled:
                     continue
                 except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -367,23 +427,15 @@ class Server:
         given = params["arguments"]
         task, mode, model, effort = given["task"], given["mode"], given.get("model"), given.get("effort")
         background = given.get("background")
-        meta = params.get("_meta") or {}
-        thread, sandbox = meta.get("threadId"), meta.get("codex/sandbox-state")
         if mode not in ("ask", "read", "work") or not task.strip():
             raise ValueError("A task and a mode (ask, read or work) are required.")
         if model and not re.fullmatch(r"[A-Za-z0-9][\w.:/\[\]-]*", model):
             raise ValueError("Invalid model name.")
         if effort and effort not in ("low", "medium", "high", "xhigh", "max"):
             raise ValueError("Invalid effort.")
-        if not thread or not sandbox:
-            raise ValueError("Codex did not say which chat and workspace this is.")
-        cwd = sandbox["sandboxCwd"]
-        if cwd.startswith("file://"):
-            cwd = unquote(urlparse(cwd).path)
+        thread, cwd, read_only = chat_of(params)
         # The server runs outside Codex's sandbox, so honor a read-only chat here.
-        files = sandbox.get("permissionProfile", {}).get("file_system", {})
-        if (mode == "work" and files.get("type") == "restricted"
-                and not any(e.get("access") == "write" for e in files.get("entries", ()))):
+        if mode == "work" and read_only:
             raise ValueError("This Codex chat is read-only, so Claude cannot be given work mode.")
 
         with tempfile.TemporaryDirectory(prefix="ap1-") as folder:
@@ -396,7 +448,7 @@ class Server:
             # Before asking to share: there is no point if the run would be refused.
             claude = claude_path()
             helper, allow_subscription = user_settings()
-            provider, billing = check_account(claude, cwd, helper, allow_subscription)
+            provider, _, billing = check_account(claude, cwd, helper, allow_subscription)
             if history is None:
                 # For example a chat that runs on ChatGPT's side and only calls its tools here.
                 if not isinstance(background, str):

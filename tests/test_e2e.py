@@ -104,6 +104,10 @@ class Codex:
             "threadId": self.thread, "server": "plus-one", "tool": "delegate",
             "arguments": {"task": task, "mode": mode, **options}})
 
+    def check(self):
+        return self.request("mcpServer/tool/call", {
+            "threadId": self.thread, "server": "plus-one", "tool": "check", "arguments": {}})["content"][0]["text"]
+
     def close(self):
         # Codex fetches its plugin list with git in the background. Left alone, git would go on
         # writing to the temporary folder while it is being removed.
@@ -369,6 +373,31 @@ class Account(unittest.TestCase):
         _, codex, requests = self.start([DONE], {"apiKeyHelper": "false", "allowSubscription": True})
         self.assert_nothing_sent(codex, requests, codex.delegate("one", "ask"), "gave no key")
 
+    def assert_check(self, codex, requests, *expected):
+        text = codex.check()
+        for part in expected:
+            self.assertIn(part, text)
+        self.assertNotIn("fake-", text)  # no key or token
+        self.assertEqual((requests, codex.shared, codex.asked), ([], [], []))
+
+    def test_check_names_the_account_and_sends_nothing(self):
+        _, codex, requests = self.start([DONE], {"apiKeyHelper": "echo fake-helper-key"})
+        codex.say("goal plum")
+        self.assert_check(codex, requests, "is set up", "an API key from apiKeyHelper", "waits for your approval",
+                          "can be shared after you agree", "was not tested")
+
+    def test_check_marks_the_subscription(self):
+        _, codex, requests = self.start([DONE], {"allowSubscription": True}, sandbox="read-only")
+        self.assert_check(codex, requests, "is set up", "not recommended", "this chat is read-only",
+                          "log is not on this computer")
+
+    def test_check_says_what_is_wrong(self):
+        _, codex, requests = self.start([DONE])
+        self.assert_check(codex, requests, "is not ready", "not an API key", "config.json")
+        (codex.home / "agent-plus-one").mkdir(exist_ok=True)
+        (codex.home / "agent-plus-one/config.json").write_text('{"apiKeyHelper": "echo fake-helper-key; false"}')
+        self.assert_check(codex, requests, "is not ready", "gave no key")
+
     def test_changing_the_provider_asks_about_sharing_again(self):
         _, codex, requests = self.start([DONE, DONE], key="fake-env-key")
         codex.say("goal plum")
@@ -418,6 +447,8 @@ class Plugin(unittest.TestCase):
             codex.home, codex.answer, codex.sharing, codex.shared = home, "allow", "share", []
             codex.start([CODEX, "app-server"], work, env, "on-request", "workspace-write")
             try:
+                self.assertIn("Runs on: bedrock", codex.check())
+                self.assertEqual(requests, [])
                 replies += [write_call(work / "a.txt"), DONE]
                 result = codex.delegate("write a.txt", "work")
                 self.assertFalse(result.get("isError"), result)

@@ -5,6 +5,8 @@ description: Hand the user's request to Claude Code and return its answer. Use w
 
 # Agent +1
 
+If the request is only `--check`, call the `check` tool instead, return its text word for word, and stop.
+
 Call the `delegate` tool of the `plus-one` MCP server with the user's request. Do not solve it yourself first.
 
 - `task`: the user's whole request, copied word for word, without `$plus-one`. Pass on every part of it, such as a question that follows a change to a file; do not keep an easy part to answer yourself. Do not retell the chat; the user is asked separately whether to share it. Add only facts Claude needs and could not see, such as a path found in tool output.
