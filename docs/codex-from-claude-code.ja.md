@@ -34,6 +34,7 @@ macOS の Claude Code 2.1.358 と Codex CLI 0.180.0-alpha.5.1 で動作確認し
 | コマンド | 動作 |
 | --- | --- |
 | `/plus-one` | モデル、推論の深さ、既定値を表示します。 |
+| `/plus-one --settings` | [既定のモデルとエフォート](#既定のモデル)を選びます。 |
 | `/plus-one --lang ja` · `/plus-one --lang en` | この会話の表示言語を日本語・英語に変更します。既定は英語です。 |
 | `/plus-one --reset` | Codex との紐付けと共有許可を解除します。両方の履歴と言語設定は残ります。 |
 
@@ -41,12 +42,13 @@ macOS の Claude Code 2.1.358 と Codex CLI 0.180.0-alpha.5.1 で動作確認し
 
 ### 既定のモデル
 
-`--model` や `--effort` を省くと、Codex の設定に従います。変えるには `~/.codex/config.toml` を編集します。Codex 自体の既定も変わります。
+`/plus-one --settings` を実行し、モデル、推論の深さの順に選びます。値を付ければ、質問なしで設定できます。
 
-```toml
-model = "gpt-6.3-astra"
-model_reasoning_effort = "high"
+```text
+/plus-one --settings --model gpt-6.3-astra --effort high
 ```
+
+すべての会話の `/plus-one` に使われ、Codex 本体の設定は変わりません。設定していないときや「Codex の設定に従う」を選んだときは、`~/.codex/config.toml` の `model` と `model_reasoning_effort` を使います。既定の深さを使えないモデルでは、そのモデルの標準の深さになります。
 
 ### 詳細
 

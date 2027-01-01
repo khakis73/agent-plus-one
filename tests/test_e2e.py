@@ -39,6 +39,7 @@ class Codex:
         self.start([CODEX, "app-server", *(a for c in config for a in ("-c", c))], work,
                    {"HOME": env["HOME"], "PATH": os.environ["PATH"], "CODEX_HOME": str(home)}, policy, sandbox)
 
+    choices, offered = (), ()  # answers to the forms about defaults, and the options they had
     reading = False  # whether the person reads long texts in parts before answering
 
     def start(self, command, work, env, policy, sandbox):
@@ -72,6 +73,12 @@ class Codex:
             if message.get("method") == "mcpServer/elicitation/request":
                 text = message["params"]["message"]
                 options = message["params"]["requestedSchema"]["properties"]["decision"]["enum"]
+                if options[0].startswith("keep "):
+                    self.offered.append(options)
+                    choice = self.choices.pop(0)
+                    self.send({"id": message["id"], "result": {"action": "accept", "content": {"decision": choice}}
+                               if choice else {"action": "decline"}})
+                    continue
                 sharing = "share" in options  # the chat, or Codex's account of it
                 (self.shared if sharing else self.asked).append(text)
                 more = next((o for o in options if o in ("read in parts", "next part")), None) if self.reading else None
@@ -104,9 +111,13 @@ class Codex:
             "threadId": self.thread, "server": "plus-one", "tool": "delegate",
             "arguments": {"task": task, "mode": mode, **options}})
 
-    def check(self):
+    def check(self, tool="check"):
         return self.request("mcpServer/tool/call", {
-            "threadId": self.thread, "server": "plus-one", "tool": "check", "arguments": {}})["content"][0]["text"]
+            "threadId": self.thread, "server": "plus-one", "tool": tool, "arguments": {}})["content"][0]["text"]
+
+    def choose(self, *choices):
+        self.choices, self.offered = list(choices), []
+        return self.check("settings")
 
     def close(self):
         # Codex fetches its plugin list with git in the background. Left alone, git would go on
@@ -397,6 +408,41 @@ class Account(unittest.TestCase):
         (codex.home / "agent-plus-one").mkdir(exist_ok=True)
         (codex.home / "agent-plus-one/config.json").write_text('{"apiKeyHelper": "echo fake-helper-key; false"}')
         self.assert_check(codex, requests, "is not ready", "gave no key")
+
+    def test_chosen_defaults_are_used_and_a_request_can_override_them(self):
+        _, codex, requests = self.start([DONE] * 3, {"apiKeyHelper": "echo fake-helper-key", "other": "é"})
+        path = codex.home / "agent-plus-one/config.json"
+        path.chmod(0o600)
+        self.assertIn("haiku, effort: low", codex.choose("haiku", "low"))
+        self.assertEqual(codex.offered[0], ["keep Claude Code's default", "opus", "sonnet", "haiku"])
+        self.assertEqual(json.loads(path.read_text()),
+                         {"apiKeyHelper": "echo fake-helper-key", "other": "é", "model": "haiku", "effort": "low"})
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(requests, [])
+        self.assertIn("Default model: haiku, effort: low", codex.check())
+        codex.delegate("one", "ask")
+        self.assertIn("haiku", requests[-1]["model"])
+        self.assertEqual(requests[-1]["output_config"]["effort"], "low")
+        codex.delegate("two", "ask", model="opus", effort="high")
+        self.assertIn("opus", requests[-1]["model"])
+        self.assertEqual(requests[-1]["output_config"]["effort"], "high")
+        codex.choose("Claude Code's default", "keep low")
+        self.assertEqual(json.loads(path.read_text()),
+                         {"apiKeyHelper": "echo fake-helper-key", "other": "é", "effort": "low"})
+
+    def test_dismissing_either_form_changes_nothing(self):
+        _, codex, _ = self.start([])
+        self.assertIn("Nothing was changed", codex.choose(None))
+        self.assertIn("Nothing was changed", codex.choose("opus", None))
+        self.assertFalse((codex.home / "agent-plus-one/config.json").exists())
+        codex.choose("opus", "keep Claude Code's default")  # the file is made when there is none
+        path = codex.home / "agent-plus-one/config.json"
+        self.assertEqual(json.loads(path.read_text()), {"model": "opus"})
+        path.write_text('{"model": ')
+        self.assertIn("not valid JSON", codex.choose("haiku", "low"))
+        self.assertEqual(path.read_text(), '{"model": ')
+        path.write_text('{"effort": "huge"}')
+        self.assertIn("must be one of", codex.check())
 
     def test_changing_the_provider_asks_about_sharing_again(self):
         _, codex, requests = self.start([DONE, DONE], key="fake-env-key")

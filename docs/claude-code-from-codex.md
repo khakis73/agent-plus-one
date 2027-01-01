@@ -58,15 +58,17 @@ Name them in the request. They apply to that request only. The effort can be low
 $plus-one Use Opus at high effort. What is the weakest part of this design?
 ```
 
-Otherwise Claude Code's own defaults apply. With Claude Code 2.1.358 these were Opus 5.6 with an API key or Bedrock, and Sonnet 5.6 with a subscription sign-in, all at medium effort. They may change with the version or your plan.
+To choose the defaults, run `$plus-one --settings` and answer two forms: the model, then the effort. They apply to `$plus-one` in every chat.
 
-To change the default model, set `ANTHROPIC_MODEL` in `~/.codex/.env` and restart the app. The `model` in `~/.claude/settings.json` is not used. There is no setting for the default effort.
+The choice is saved in `~/.codex/agent-plus-one/config.json`. You can also edit it by hand, for example to use a full model name or a Bedrock model ID:
 
-```sh
-ANTHROPIC_MODEL=claude-opus-5-6
+```json
+{ "model": "claude-opus-5-6", "effort": "high" }
 ```
 
-On Bedrock, use a Bedrock model ID. `$plus-one` has no options other than `--check`.
+Keep any other settings in the file, such as `apiKeyHelper`. The model here is used before `ANTHROPIC_MODEL`. The `model` in `~/.claude/settings.json` is not used.
+
+Until you choose, Claude Code's own defaults apply. With Claude Code 2.1.358 these were Opus 5.6 with an API key or Bedrock, and Sonnet 5.6 with a subscription sign-in, all at medium effort. They may change with the version or your plan.
 
 ### Details
 

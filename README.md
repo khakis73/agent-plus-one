@@ -73,7 +73,7 @@ Run `$plus-one --check` to see whether it is set up and which account pays. It c
 $plus-one Use Opus at high effort. What is the weakest part of this design?
 ```
 
-`/plus-one` on its own lists the models you can choose. See [all options](docs/codex-from-claude-code.md#options) and how to change the default model for [`/plus-one`](docs/codex-from-claude-code.md#default-model) and [`$plus-one`](docs/claude-code-from-codex.md#model-and-effort).
+To choose the default model and effort, run `/plus-one --settings` or `$plus-one --settings` and pick from the list. Each side keeps its own. See also [all options](docs/codex-from-claude-code.md#options).
 
 ## Good to know
 

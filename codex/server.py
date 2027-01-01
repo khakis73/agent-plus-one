@@ -27,6 +27,10 @@ import context
 
 RELAY = ("For Codex: show the user everything below this line word for word, including the notes at the end. "
          "Do not summarize it, leave anything out or add anything of your own.\n\n")
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+MODELS = ["opus", "sonnet", "haiku"]  # names Claude Code resolves to the latest of each, on Bedrock too
+NO_DEFAULT = "Claude Code's default"
+MODEL_NAME = re.compile(r"[A-Za-z0-9][\w.:/\[\]-]*")
 READ_TOOLS = ("Read", "Glob", "Grep")
 GATED_TOOLS = ("Edit", "Write", "Bash")
 HOOK_WAIT = 24 * 60 * 60  # seconds a proposed operation may wait for the person
@@ -60,7 +64,7 @@ TOOL = {
                      "description": "ask: no file access. read: read the workspace. "
                                     "work: also edit and run commands, each approved by the user."},
             "model": {"type": "string", "description": "Only when the user names one."},
-            "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"],
+            "effort": {"type": "string", "enum": EFFORTS,
                        "description": "Only when the user names one."},
             "background": {"type": "string",
                            "description": "Always give this. What the user and you said that the task depends on, "
@@ -80,6 +84,14 @@ CHECK = {
                    "and sends nothing. Use when the user asks for --check or whether Agent +1 is set up.",
     "inputSchema": {"type": "object", "properties": {}},
     "annotations": {"readOnlyHint": True},
+}
+
+SETTINGS = {
+    "name": "settings",
+    "description": "Let the user choose the default Claude model and effort for Agent +1, in forms. Calls no model. "
+                   "Use when the user asks for --settings or to change those defaults. The user chooses, not you.",
+    "inputSchema": {"type": "object", "properties": {}},
+    "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
 }
 
 
@@ -191,24 +203,57 @@ def settings_path():
 
 
 def user_settings():
-    """The API key command and whether the subscription may be used. Only the user writes this file:
-    as a tool argument, a model could choose which account pays."""
+    """What the user put in the settings file, checked. Which account pays is set there only by hand:
+    as a tool argument, a model could choose it."""
     path = settings_path()
     try:
         given = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return None, False
+        return {}
     except ValueError:
         raise ValueError(f"Nothing was sent. {path} is not valid JSON.") from None
     if not isinstance(given, dict) or not isinstance(given.get("apiKeyHelper", ""), str):
         raise ValueError(f"Nothing was sent. {path} must hold an object, and apiKeyHelper must be a command.")
-    return given.get("apiKeyHelper") or None, given.get("allowSubscription") is True
+    model, effort = given.get("model"), given.get("effort")
+    if model is not None and not (isinstance(model, str) and MODEL_NAME.fullmatch(model)):
+        raise ValueError(f"Nothing was sent. The model in {path} is not a valid name.")
+    if effort is not None and effort not in EFFORTS:
+        raise ValueError(f"Nothing was sent. The effort in {path} must be one of: {', '.join(EFFORTS)}.")
+    return given
 
 
-def check_account(claude, cwd, helper, allow_subscription):
+def save_defaults(model, effort):
+    """Change only these two, in the file as it is now. None removes one."""
+    given = user_settings()
+    for key, value in (("model", model), ("effort", effort)):
+        if value:
+            given[key] = value
+        else:
+            given.pop(key, None)
+    path = settings_path().resolve()  # the file may be a link into a dotfiles folder
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(f"{path.name}.{os.getpid()}")
+    try:
+        new.write_text(json.dumps(given, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if path.exists():
+            shutil.copymode(path, new)
+        os.replace(new, path)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def describe_defaults(given):
+    """The default model and effort, and where they come from."""
+    model = given.get("model")
+    if not model and (model := os.environ.get("ANTHROPIC_MODEL")):
+        model = f"{visible(model)} (from ANTHROPIC_MODEL)"
+    return f"{model or NO_DEFAULT}, effort: {given.get('effort') or NO_DEFAULT}"
+
+
+def check_account(claude, cwd, settings):
     """Unless the user turned the subscription on, run only where Claude Code would bill an API key
     or a cloud provider. Returns the provider, where the credentials come from, and a note to put on the answer."""
-    given = []
+    given, helper = [], settings.get("apiKeyHelper")
     try:
         if helper:
             # Claude Code reports a helper as a key even when it fails. Its output is the key: never show it.
@@ -230,7 +275,7 @@ def check_account(claude, cwd, helper, allow_subscription):
     see = f'See "API key" in the Agent +1 README. Settings file: {settings_path()}'
     if account.get("loggedIn") is False:
         raise ValueError(f"Nothing was sent: Claude Code has no API key and is not signed in. {see}")
-    if not allow_subscription:
+    if settings.get("allowSubscription") is not True:
         raise ValueError(
             "Nothing was sent: this would run on your Claude sign-in, not an API key. Agent +1 uses an API key "
             "by default, because Anthropic's terms do not clearly allow a tool like this to use a subscription. "
@@ -265,8 +310,8 @@ def check(params):
         except subprocess.TimeoutExpired:
             version = ""
         lines.append(f"Claude Code: {version or 'version unknown'}, {claude}")
-        helper, allow_subscription = user_settings()
-        provider, source, billing = check_account(claude, cwd, helper, allow_subscription)
+        settings = user_settings()
+        provider, source, billing = check_account(claude, cwd, settings)
     except (OSError, ValueError) as exc:
         return RELAY + "\n".join(["Agent +1 is not ready.", "", *(f"- {line}" for line in lines), f"- Problem: {exc}"])
     if billing:
@@ -276,6 +321,7 @@ def check(params):
     else:
         account = f"{provider}, billed to your account there"
     lines.append(f"Runs on: {account}")
+    lines.append(f"Default model: {describe_defaults(settings)}. Change with $plus-one --settings")
     history, policy = context.read_chat(thread)
     if policy == "never":
         lines.append("Edits and commands: refused, because this chat's approval policy is 'never'")
@@ -338,13 +384,19 @@ class Server:
                 self.send({"id": ident, "result": {
                     "protocolVersion": message["params"]["protocolVersion"],
                     "capabilities": {"tools": {}, "experimental": {"codex/sandbox-state-meta": {}}},
-                    "serverInfo": {"name": "agent-plus-one", "version": "0.4.0"}}})
+                    "serverInfo": {"name": "agent-plus-one", "version": "0.5.0"}}})
             elif method == "tools/list":
-                self.send({"id": ident, "result": {"tools": [TOOL, CHECK]}})
+                self.send({"id": ident, "result": {"tools": [TOOL, CHECK, SETTINGS]}})
             elif method == "tools/call":
                 try:
                     call = message["params"]
-                    text, failed = check(call) if call["name"] == "check" else self.delegate(ident, call), False
+                    if call["name"] == "check":
+                        text = check(call)
+                    elif call["name"] == "settings":
+                        text = self.change_defaults(ident)
+                    else:
+                        text = self.delegate(ident, call)
+                    failed = False
                 except Cancelled:
                     continue
                 except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -384,6 +436,30 @@ class Server:
             decision = (answer.get("content") or {}).get("decision")
             return decision if answer.get("action") == "accept" and decision else "unanswered"
         return None
+
+    def change_defaults(self, call_id):
+        """Ask for the default model, then the effort. Saved only when both are answered."""
+        given = user_settings()
+        chosen = {}
+        for key, names in (("model", MODELS), ("effort", EFFORTS)):
+            now = given.get(key)
+            keep = f"keep {now or NO_DEFAULT}"
+            options = [keep, *([NO_DEFAULT] if now else []), *(n for n in names if n != now)]
+            question = self.ask(f"Default {key} for $plus-one\n\nUsed when a request does not name one.",
+                                f"Which {key}?", options)
+            answer = None
+            while not answer:
+                kind, value = self.events.get()
+                if kind == "mcp":
+                    answer = self.receive(call_id, value, question)
+            if answer not in options:
+                raise ValueError("Nothing was changed. The form was dismissed, or Codex could not show it. "
+                                 f"You can also set \"model\" and \"effort\" by hand in {settings_path()}")
+            chosen[key] = now if answer == keep else None if answer == NO_DEFAULT else answer
+        save_defaults(**chosen)
+        return RELAY + (f"Default model: {describe_defaults(user_settings())}.\n\n"
+                        "It applies to $plus-one in every chat. To use another one once, name it in the request.\n"
+                        f"Saved in {settings_path()}")
 
     def confirm_sharing(self, call_id, messages, omitted, cwd, folder):
         size = sum(len(text) for _, text in messages)
@@ -429,9 +505,9 @@ class Server:
         background = given.get("background")
         if mode not in ("ask", "read", "work") or not task.strip():
             raise ValueError("A task and a mode (ask, read or work) are required.")
-        if model and not re.fullmatch(r"[A-Za-z0-9][\w.:/\[\]-]*", model):
+        if model and not MODEL_NAME.fullmatch(model):
             raise ValueError("Invalid model name.")
-        if effort and effort not in ("low", "medium", "high", "xhigh", "max"):
+        if effort and effort not in EFFORTS:
             raise ValueError("Invalid effort.")
         thread, cwd, read_only = chat_of(params)
         # The server runs outside Codex's sandbox, so honor a read-only chat here.
@@ -447,8 +523,10 @@ class Server:
                                  "requests. Nothing was sent. Work mode needs a policy that allows questions.")
             # Before asking to share: there is no point if the run would be refused.
             claude = claude_path()
-            helper, allow_subscription = user_settings()
-            provider, _, billing = check_account(claude, cwd, helper, allow_subscription)
+            settings = user_settings()
+            helper = settings.get("apiKeyHelper")
+            model, effort = model or settings.get("model"), effort or settings.get("effort")
+            provider, _, billing = check_account(claude, cwd, settings)
             if history is None:
                 # For example a chat that runs on ChatGPT's side and only calls its tools here.
                 if not isinstance(background, str):

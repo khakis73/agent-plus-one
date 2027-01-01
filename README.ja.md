@@ -73,7 +73,7 @@ security add-generic-password -a "$USER" -s agent-plus-one -w
 $plus-one Opus の effort high で、この設計の弱点を指摘して
 ```
 
-`/plus-one` だけを実行すると、選べるモデルを表示します。[引数の一覧](docs/codex-from-claude-code.ja.md#引数)と、既定のモデルの変え方（[`/plus-one`](docs/codex-from-claude-code.ja.md#既定のモデル)、[`$plus-one`](docs/claude-code-from-codex.ja.md#モデルとエフォート)）もあります。
+既定のモデルとエフォートは、`/plus-one --settings` か `$plus-one --settings` を実行して一覧から選びます。設定は左右で別々です。[引数の一覧](docs/codex-from-claude-code.ja.md#引数)もあります。
 
 ## 知っておいてほしいこと
 

@@ -34,6 +34,7 @@ Run these on their own. None of them sends a request to Codex.
 | Command | Effect |
 | --- | --- |
 | `/plus-one` | List the models, the effort levels and your defaults. |
+| `/plus-one --settings` | Choose the [default model and effort](#default-model). |
 | `/plus-one --lang ja` · `/plus-one --lang en` | Set the interface language for this chat. The default is English. |
 | `/plus-one --reset` | Unlink the Codex thread and clear sharing consent. Both histories and your language preference remain. |
 
@@ -41,12 +42,13 @@ After a reset, the next request starts a new thread. You can share the existing 
 
 ### Default model
 
-Without `--model` or `--effort`, `/plus-one` follows your Codex settings. To change them, edit `~/.codex/config.toml`. This also changes the defaults of Codex itself.
+Run `/plus-one --settings` and choose a model, then an effort. To skip the questions, name them:
 
-```toml
-model = "gpt-6.3-astra"
-model_reasoning_effort = "high"
+```text
+/plus-one --settings --model gpt-6.3-astra --effort high
 ```
+
+The default applies to `/plus-one` in every chat and leaves Codex's own settings alone. Until you choose one, or if you choose “Follow Codex”, `/plus-one` uses `model` and `model_reasoning_effort` from `~/.codex/config.toml`. If a model does not support the default effort, its own default is used.
 
 ### Details
 

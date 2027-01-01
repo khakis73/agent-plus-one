@@ -1,6 +1,6 @@
 {
   "name": "agent-plus-one",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Hand work to Claude Code from Codex and approve each of its edits and commands yourself.",
   "author": {
     "name": "khakis73"

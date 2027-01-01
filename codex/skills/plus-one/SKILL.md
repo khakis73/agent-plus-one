@@ -5,7 +5,7 @@ description: Hand the user's request to Claude Code and return its answer. Use w
 
 # Agent +1
 
-If the request is only `--check`, call the `check` tool instead, return its text word for word, and stop.
+If the request is only `--check`, call the `check` tool instead. If it is only `--settings`, or asks to change the default model or effort, call the `settings` tool instead; the user chooses in forms. Then return the text word for word, and stop.
 
 Call the `delegate` tool of the `plus-one` MCP server with the user's request. Do not solve it yourself first.
 

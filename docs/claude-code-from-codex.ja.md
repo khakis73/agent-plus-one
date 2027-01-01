@@ -58,15 +58,17 @@ $plus-one さっき話したバグを直して
 $plus-one Opus の effort high で、この設計の弱点を指摘して
 ```
 
-指定しなければ、Claude Code の既定に従います。Claude Code 2.1.358 では、API キーと Bedrock は Opus 5.6、サブスクのログインは Sonnet 5.6 で、エフォートはどれも medium でした。版や契約プランによって変わることがあります。
+既定は、`$plus-one --settings` を実行し、モデル、エフォートの順にフォームで選びます。すべての会話の `$plus-one` に使われます。
 
-既定のモデルを変えるには、`~/.codex/.env` に `ANTHROPIC_MODEL` を書き、アプリを再起動します。`~/.claude/settings.json` の `model` は使われません。既定のエフォートを変える設定はありません。
+選んだ内容は `~/.codex/agent-plus-one/config.json` に保存されます。正式なモデル名や Bedrock のモデル ID を使いたいときなどは、手で書くこともできます。
 
-```sh
-ANTHROPIC_MODEL=claude-opus-5-6
+```json
+{ "model": "claude-opus-5-6", "effort": "high" }
 ```
 
-Bedrock では、Bedrock のモデル ID を指定します。`$plus-one` の引数は `--check` だけです。
+`apiKeyHelper` など、ほかの設定は残してください。ここに書いたモデルは `ANTHROPIC_MODEL` より優先されます。`~/.claude/settings.json` の `model` は使われません。
+
+設定するまでは、Claude Code の既定に従います。Claude Code 2.1.358 では、API キーと Bedrock は Opus 5.6、サブスクのログインは Sonnet 5.6 で、エフォートはどれも medium でした。版や契約プランによって変わることがあります。
 
 ### 詳細
 

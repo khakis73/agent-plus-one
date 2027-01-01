@@ -1,4 +1,4 @@
-import { describe, expect, test, type TestBody } from 'claude-code/testing'
+import { describe, expect, mock, test, type TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Message } from '../hooks/client'
 
@@ -44,7 +44,7 @@ const done = (status = 'completed', error: object | null = null, id = 'U1'): Mes
  * `codex app-server` の代役。turnsの台本を1通ずつ送り、許可要求と質問のところでは
  * プラグインの返事が届くまで止まる。返事をしなければ、本物と同じく先へ進まない。
  */
-function world(on: On, { turns = [[says('ok'), done()]], answers = [], rows = [], installed = true, resumable = true, ignoreRead = false, isOver = false, crash = '', scratchpad = '/scratch', repo = [], config = { model: 'gpt-default', model_reasoning_effort: 'max' } }: {
+function world(on: On, { turns = [[says('ok'), done()]], answers = [], rows = [], installed = true, resumable = true, ignoreRead = false, isOver = false, crash = '', scratchpad = '/scratch', repo = [], config = { model: 'gpt-default', model_reasoning_effort: 'max' }, store = {} }: {
   turns?: Message[][]
   answers?: (string | undefined)[]
   rows?: Row[]
@@ -58,7 +58,10 @@ function world(on: On, { turns = [[says('ok'), done()]], answers = [], rows = []
   /** 依頼の前と後のGitの状態。空ならGitの管理外。 */
   repo?: Repo[]
   config?: { model: string | null; model_reasoning_effort: string | null }
+  /** 前の会話で保存した値。 */
+  store?: Record<string, unknown>
 } = {}) {
+  mock.store(on, store)
   const place = { cwd: CWD, provider: 'openai' }
   const files = new Map<string, string>()
   /** 尋ねた時点で置いてあったファイル。 */
@@ -440,6 +443,60 @@ describe('モデルと推論の深さ', () => {
     Object.assign(config, { model: null, model_reasoning_effort: null })
     await codex($, '質問')
     expect(of('turn/start').map(({ model, effort }) => [model, effort])).toEqual([['gpt-small', 'low'], ['gpt-new', 'high'], ['gpt-default', 'medium']])
+  })
+
+  test('--settingsで選んだ既定は以後の依頼に使い、その回の指定が優先する', async ($, on) => {
+    const { of, asked, buttons } = world(on, {
+      answers: ['gpt-default', 'low'],
+      turns: [[says('a'), done()], [says('b'), done('completed', null, 'U2')]],
+    })
+    const { text, isTextDisplayOnly } = await codex($, '--settings')
+    expect(text).toContain('Default set to gpt-default · low')
+    expect(isTextDisplayOnly).toBe(true)
+    expect(asked[0]).toContain('Now: gpt-default · max')
+    // ボタンにない名前も、入力すれば固定できる。
+    expect(buttons).toEqual([['Follow Codex (now gpt-default)', 'gpt-small'], ['Follow Codex (now max)', 'low']])
+    expect(of('turn/start')).toEqual([])
+    expect((await codex($, '')).text).toContain('Default: gpt-default · low (from Agent +1')
+    await codex($, '--no-context 質問')
+    await codex($, '--no-context --effort max 質問')
+    expect(of('turn/start').map(({ model, effort }) => [model, effort])).toEqual([['gpt-default', 'low'], ['gpt-default', 'max']])
+  })
+
+  test('前の会話で保存した既定を使い、Codexの設定に従うよう戻せる', async ($, on) => {
+    const { of } = world(on, { store: { defaults: { model: 'gpt-old', effort: 'high' } }, answers: ['Follow Codex (now gpt-default)', 'Follow Codex (now max)'] })
+    expect((await codex($, '')).text).toContain('Default: gpt-old · high')
+    expect((await codex($, '--settings')).text).toContain('Default set to gpt-default · max')
+    await codex($, '--no-context 質問')
+    expect(of('turn/start')[0].model).toBe('gpt-default')
+    expect((await codex($, '')).text).toContain('from your Codex settings')
+  })
+
+  test('--settingsに値を付ければ尋ねずに保存し、付けなかった方は残す', async ($, on) => {
+    const { asked } = world(on, { store: { defaults: { effort: 'low' } } })
+    expect((await codex($, '--settings --model gpt-default')).text).toContain('gpt-default · low')
+    expect((await codex($, '--effort max --settings')).text).toContain('gpt-default · max')
+    expect(asked).toEqual([])
+  })
+
+  test('閉じたり、ない名前を入れたりしたら、既定を変えない', async ($, on) => {
+    world(on, { store: { defaults: { model: 'gpt-old', effort: 'high' } }, answers: [undefined, 'gpt-default', undefined, 'gpt-typo'] })
+    for (const args of ['--settings', '--settings', '--settings', '--settings --model gpt-typo', '--settings --model gpt-default --effort high']) {
+      expect((await codex($, args)).text).toContain('not changed')
+    }
+    for (const args of ['--settings 質問', '--settings --read', '--settings --preview']) expect((await codex($, args)).text).toContain('Usage')
+    expect((await codex($, '')).text).toContain('Default: gpt-old · high')
+  })
+
+  test('保存した深さを使えないモデルでは、そのモデルの標準にする', async ($, on) => {
+    const { of } = world(on, { store: { defaults: { model: 'gpt-small', effort: 'high' } } })
+    await codex($, '--no-context --model gpt-default 質問')
+    expect(of('turn/start')[0].effort).toBe('max')
+  })
+
+  test('壊れた保存値は無視する', async ($, on) => {
+    world(on, { store: { defaults: { model: 3, effort: null } } })
+    expect((await codex($, '')).text).toContain('Default: gpt-default · max')
   })
 
   test('結果には、実際に答えたモデルを載せる', async ($, on) => {
