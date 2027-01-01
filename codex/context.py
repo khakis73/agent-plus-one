@@ -80,7 +80,8 @@ def newest(messages):
     return kept[::-1], max(0, -left) + sum(len(t) for _, t in messages[:len(messages) - len(kept)])
 
 
-# One small file per chat: Claude's session id and how far the chat was shared, never its text.
+# One small file per chat: Claude's session id, whether the user agreed to share the chat, and how far it was
+# shared. Never its text.
 
 def state_path(thread):
     return codex_home() / "agent-plus-one" / f"{uuid.UUID(thread)}.json"

@@ -6,18 +6,27 @@ Tested on macOS with the ChatGPT app, Claude Code 2.1.358 and Codex CLI 0.180.0-
 
 ## Check the setup
 
-`$plus-one --check` shows which Claude Code is used, which account pays, and what this chat allows. It calls no model. It does not test whether the provider accepts the credentials.
+`$plus-one --check` shows which Claude Code is used, which account pays, and what this chat allows. If something is missing, it shows the steps to fix it. It calls no model.
+
+It also asks Anthropic whether the API key is accepted, by requesting the list of models, which is free. It does not check the account's credit, or credentials for Bedrock.
 
 ## API key
 
-The [README](../README.md#api-key) shows how to keep the key in the macOS keychain. There are two other ways.
+On macOS, a key stored with the command in the [README](../README.md#api-key) is found automatically. Run the command again to replace it. There are two other ways.
 
-- **Another command.** `apiKeyHelper` can be any command that prints the key, such as a password manager's CLI, or `cat` on a file only you can read.
+- **Another command.** In `~/.codex/agent-plus-one/config.json`, set `apiKeyHelper` to any command that prints the key, such as a password manager's CLI, or `cat` on a file only you can read:
+
+  ```json
+  { "apiKeyHelper": "cat ~/.config/agent-plus-one-key" }
+  ```
+
 - **An environment variable.** With the Codex CLI, an exported `ANTHROPIC_API_KEY` is passed to the plugin. An app opened from the Dock does not see it.
+
+The keychain is used only if none of these, Bedrock or a subscription is set up, so storing a key there does not change which account pays. Never paste a key into the chat.
 
 ## Subscription (not recommended)
 
-To use the sign-in of your Claude subscription, put `{ "allowSubscription": true }` in `config.json`. Anthropic's terms do not clearly allow a third-party tool to do this. Its [usage policy](https://www.anthropic.com/legal/aup) bans unauthorized ways of providing access to Claude, and names services that route requests through consumer subscriptions. Read it and [Claude Code's terms](https://code.claude.com/docs/en/legal-and-compliance), and decide for yourself.
+To use the sign-in of your Claude subscription, put `{ "allowSubscription": true }` in `~/.codex/agent-plus-one/config.json`. Anthropic's terms do not clearly allow a third-party tool to do this. Its [usage policy](https://www.anthropic.com/legal/aup) bans unauthorized ways of providing access to Claude, and names services that route requests through consumer subscriptions. Read it and [Claude Code's terms](https://code.claude.com/docs/en/legal-and-compliance), and decide for yourself.
 
 ## Amazon Bedrock
 
@@ -78,4 +87,4 @@ Until you choose, Claude Code's own defaults apply. With Claude Code 2.1.358 the
 - **Outside the Codex sandbox.** A command you allow runs with your own permissions, not inside the Codex sandbox. Check it before you allow it. In a read-only Codex chat, edits and commands are refused.
 - **Approval policy `never`.** Codex cannot show forms, so edits and commands are refused and questions are sent without the chat.
 - **Edited files.** Listed [the same way as in `/plus-one`](codex-from-claude-code.md#usage), with the same limits. Stopping does not undo completed edits.
-- **Account.** The plugin starts the Claude Code installed on your machine and never reads your Claude sign-in. Before each request it runs your `apiKeyHelper` to check that it gives a key, and does not keep the key. Usage goes to the key's account or, with [Bedrock](#amazon-bedrock), your AWS account, or counts toward your subscription if you [turned that on](#subscription-not-recommended).
+- **Account.** The plugin starts the Claude Code installed on your machine and never reads your Claude sign-in. Before each request it runs the command that prints your API key to check that it gives one, and does not keep the key. Only `--check` sends the key itself, to Anthropic. Usage goes to the key's account or, with [Bedrock](#amazon-bedrock), your AWS account, or counts toward your subscription if you [turned that on](#subscription-not-recommended).

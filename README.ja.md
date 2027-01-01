@@ -16,11 +16,16 @@
 /plus-one では、それを最小限の修正で直して
 ```
 
-論文の主張に反論させる、企画書の見落としを探させるなど、プログラミング以外の相談にも使えます。
+論文、計画、長い議論など、プログラミング以外の相談にも使えます。
 
-![Codex が refund.ts を確認し、Claude Code が見落としを見つけ、利用者がフォームで編集を許可する様子](docs/demo-codex.svg)
+```text
+$plus-one 査読者の立場から、この論文の主張に最も厳しい反論をして
+$plus-one この研究計画が暗黙に仮定していることを洗い出して
+```
 
-Codex が返金処理を確認した後、Claude Code が別の問題を見つけた例です。返答は実際の出力です。待ち時間を短縮し、画面を簡略化して、使ったアカウントについての注記を省いています。
+![Codex が refund.py を確認し、Claude Code が見落としを見つけ、失敗するテストで裏付ける様子](docs/demo-codex.svg)
+
+Codex が返金処理を確認した後、Claude Code が別の問題を見つけた例です。追加したテストで、1000 の注文に 1400 が返金されると分かります。返答は実際の出力です。待ち時間を短縮し、画面を簡略化して、使ったアカウントについての注記を省いています。
 
 ## 導入
 
@@ -49,19 +54,13 @@ macOS 版 ChatGPT アプリだけを使っている場合は、`codex` を `/App
 
 #### API キー
 
-料金は [Claude Console](https://platform.claude.com/) のアカウントに請求されます。macOS では、キーをキーチェーンに保存します。キーは入力を求められるので、シェルの履歴に残りません。
+[Claude Console](https://platform.claude.com/settings/keys) でキーを作ります。料金はそのアカウントに請求されます。macOS では、次のコマンドでキーチェーンに保存します。キーは入力を求められるので、シェルの履歴に残りません。
 
 ```sh
-security add-generic-password -a "$USER" -s agent-plus-one -w
+security add-generic-password -U -a "$USER" -s agent-plus-one -w
 ```
 
-続けて `~/.codex/agent-plus-one/config.json` を作ります。
-
-```json
-{ "apiKeyHelper": "security find-generic-password -s agent-plus-one -w" }
-```
-
-`$plus-one --check` で、設定できているかと、料金がかかるアカウントを確認できます。モデルは呼びません。Linux、環境変数、サブスクについては[ほかの認証方法](docs/claude-code-from-codex.ja.md#api-キー)を見てください。
+Codex で `$plus-one --check` を実行すると、キーが使えるかと、料金がかかるアカウントが分かります。問題があれば、次にすることを表示します。モデルは呼びません。Linux、環境変数、サブスクについては[ほかの認証方法](docs/claude-code-from-codex.ja.md#api-キー)を見てください。
 
 ## 使い方
 

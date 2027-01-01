@@ -36,6 +36,11 @@ def loopback(replies):
         def log_message(self, *_):
             pass
 
+        def do_GET(self):
+            """The list of models, which --check uses to see whether a key is accepted."""
+            self.send_response(401 if "refused" in self.headers.get("x-api-key", "") else 200)
+            self.end_headers()
+
         def do_POST(self):
             data = self.rfile.read(int(self.headers["Content-Length"]))
             if self.headers.get("Content-Encoding") == "gzip":

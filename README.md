@@ -16,11 +16,16 @@
 /plus-one Fix that with the smallest change.
 ```
 
-It works beyond code too: have it argue against a paper's claim, or look for gaps in a plan.
+It works beyond code too, for a paper, a plan or a long discussion:
 
-![Codex reviews refund.ts, Claude Code finds a problem it missed, and the user allows its edit in a form](docs/demo-codex.svg)
+```text
+$plus-one As a tough reviewer, what is your strongest objection to this paper's claim?
+$plus-one What are we assuming in this research plan without saying so?
+```
 
-Here Codex reviews a refund function, and Claude Code finds a problem it missed. The replies are from a real session. Waiting time is shortened, the screen is simplified, and the note about the account used is left out.
+![Codex reviews refund.py, Claude Code finds a problem it missed, and a failing test it adds proves the point](docs/demo-codex.svg)
+
+Here Codex reviews a refund function, and Claude Code finds a problem it missed. The test it adds shows 1400 refunded on an order of 1000. The replies are from a real session. Waiting time is shortened, the screen is simplified, and the note about the account used is left out.
 
 ## Install
 
@@ -49,19 +54,13 @@ If you have only the ChatGPT app for macOS, replace `codex` with `/Applications/
 
 #### API key
 
-Usage is billed to your [Claude Console](https://platform.claude.com/) account. On macOS, store the key in your keychain. You are asked to type it, so it stays out of your shell history:
+Create a key in the [Claude Console](https://platform.claude.com/settings/keys). Usage is billed to that account. On macOS, store the key in your keychain with this command. It asks for the key, so the key stays out of your shell history:
 
 ```sh
-security add-generic-password -a "$USER" -s agent-plus-one -w
+security add-generic-password -U -a "$USER" -s agent-plus-one -w
 ```
 
-Then create `~/.codex/agent-plus-one/config.json`:
-
-```json
-{ "apiKeyHelper": "security find-generic-password -s agent-plus-one -w" }
-```
-
-Run `$plus-one --check` to see whether it is set up and which account pays. It calls no model. For Linux, environment variables and subscriptions, see [other ways to sign in](docs/claude-code-from-codex.md#api-key).
+Then run `$plus-one --check` in Codex. It tells you whether Anthropic accepts the key and which account pays, or what to do next. It calls no model. For Linux, environment variables and subscriptions, see [other ways to sign in](docs/claude-code-from-codex.md#api-key).
 
 ## Usage
 

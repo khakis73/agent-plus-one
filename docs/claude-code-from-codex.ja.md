@@ -6,18 +6,27 @@ macOS の ChatGPT アプリ、Claude Code 2.1.358、Codex CLI 0.180.0-alpha.5.1 
 
 ## 設定の確認
 
-`$plus-one --check` で、使われる Claude Code、料金がかかるアカウント、この会話でできることを表示します。モデルは呼びません。認証情報が提供元で通るかどうかまでは確かめません。
+`$plus-one --check` で、使われる Claude Code、料金がかかるアカウント、この会話でできることを表示します。足りないものがあれば、直す手順を表示します。モデルは呼びません。
+
+API キーが使えるかも、無料のモデル一覧を Anthropic に問い合わせて確かめます。アカウントの残高と、Bedrock の認証情報は確かめません。
 
 ## API キー
 
-macOS のキーチェーンに保存する方法は [README](../README.ja.md#api-キー) にあります。ほかに2つの方法があります。
+macOS では、[README](../README.ja.md#api-キー) のコマンドで保存したキーを自動で見つけます。キーを替えるときは、同じコマンドをもう一度実行します。ほかに2つの方法があります。
 
-- **別のコマンド**　`apiKeyHelper` には、パスワード管理ツールの CLI や、自分だけが読めるファイルの `cat` など、キーを出力するコマンドなら何でも指定できます。
+- **別のコマンド**　`~/.codex/agent-plus-one/config.json` の `apiKeyHelper` に、キーを出力するコマンドを指定します。パスワード管理ツールの CLI や、自分だけが読めるファイルの `cat` などが使えます。
+
+  ```json
+  { "apiKeyHelper": "cat ~/.config/agent-plus-one-key" }
+  ```
+
 - **環境変数**　Codex CLI では、export した `ANTHROPIC_API_KEY` がプラグインに渡ります。Dock から開いたアプリには届きません。
+
+キーチェーンを使うのは、これらの方法も Bedrock もサブスクも設定していないときだけです。キーを保存しただけで、料金がかかるアカウントが変わることはありません。キーを会話に貼り付けないでください。
 
 ## サブスク（非推奨）
 
-Claude のサブスクのログインで実行するには、`config.json` に `{ "allowSubscription": true }` を書きます。第三者ツールからのこの使い方は、Anthropic の規約で明確には認められていません。[利用ポリシー](https://www.anthropic.com/legal/aup)は、未承認の手段で Claude を提供することを禁じ、その例にコンシューマー向けサブスクを経由させるサービスを挙げています。利用ポリシーと [Claude Code の規約](https://code.claude.com/docs/en/legal-and-compliance)を読んで、ご自身で判断してください。
+Claude のサブスクのログインで実行するには、`~/.codex/agent-plus-one/config.json` に `{ "allowSubscription": true }` を書きます。第三者ツールからのこの使い方は、Anthropic の規約で明確には認められていません。[利用ポリシー](https://www.anthropic.com/legal/aup)は、未承認の手段で Claude を提供することを禁じ、その例にコンシューマー向けサブスクを経由させるサービスを挙げています。利用ポリシーと [Claude Code の規約](https://code.claude.com/docs/en/legal-and-compliance)を読んで、ご自身で判断してください。
 
 ## Amazon Bedrock
 
@@ -78,4 +87,4 @@ $plus-one Opus の effort high で、この設計の弱点を指摘して
 - **サンドボックスの外で動作**　許可したコマンドは、Codex のサンドボックスの中ではなく、あなた自身の権限で動きます。内容を確かめてから許可してください。Codex の会話が読み取り専用なら、編集とコマンドは断ります。
 - **承認の設定が `never` のとき**　Codex がフォームを出せないため、編集とコマンドは断り、質問は会話を付けずに送ります。
 - **編集したファイル**　[`/plus-one` と同じ方法と制限](codex-from-claude-code.ja.md#使い方)で一覧にします。中止しても実施済みの変更は残ります。
-- **アカウント**　お使いのマシンの Claude Code を起動します。Claude のログイン情報は読み取りません。`apiKeyHelper` は、キーが出力されるかを依頼のたびに確かめるために実行し、キーは保存しません。利用量はキーのアカウントに、[Bedrock](#amazon-bedrock) の場合は AWS のアカウントに、[サブスクの利用をオン](#サブスク非推奨)にした場合はサブスクの枠に数えられます。
+- **アカウント**　お使いのマシンの Claude Code を起動します。Claude のログイン情報は読み取りません。API キーを出力するコマンドは、キーが出力されるかを依頼のたびに確かめるために実行し、キーは保存しません。プラグインがキーそのものを送るのは `--check` のときだけで、送り先は Anthropic です。利用量はキーのアカウントに、[Bedrock](#amazon-bedrock) の場合は AWS のアカウントに、[サブスクの利用をオン](#サブスク非推奨)にした場合はサブスクの枠に数えられます。

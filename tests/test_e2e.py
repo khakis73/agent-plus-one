@@ -221,6 +221,52 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len(codex.shared), 2)
         self.assertNotIn("pear", json.dumps(requests[-1]["messages"]))
 
+    def test_a_chat_that_was_empty_at_first_is_not_shared_without_asking(self):
+        _, codex, requests = self.run_work([DONE] * 4)
+        codex.say()  # the log exists, but nobody has said anything yet
+        codex.delegate("one", "ask")
+        self.assertEqual(codex.shared, [])
+        codex.say("goal plum")
+        codex.sharing = "cancel"
+        self.assertTrue(codex.delegate("two", "ask")["isError"])
+        self.assertEqual(len(codex.shared), 1)
+        codex.sharing = "task only"
+        codex.delegate("three", "ask")
+        self.assertEqual(len(codex.shared), 2)
+        self.assertNotIn("plum", json.dumps([r["messages"] for r in requests]))
+        codex.sharing = "share"
+        codex.delegate("four", "ask")
+        self.assertEqual(len(codex.shared), 3)
+        self.assertIn("plum", json.dumps(requests[-1]["messages"]))
+        codex.say("next pear")
+        codex.delegate("five", "ask")
+        self.assertEqual(len(codex.shared), 3)  # agreed once, so only new messages from here
+
+    def test_rolling_back_to_an_empty_chat_ends_the_consent(self):
+        _, codex, requests = self.run_work([DONE] * 3)
+        codex.say("goal plum")
+        codex.delegate("one", "ask")
+        codex.say({"type": "thread_rolled_back", "num_turns": 1})
+        codex.delegate("two", "ask")
+        codex.say("instead quince")
+        codex.sharing = "cancel"
+        self.assertTrue(codex.delegate("three", "ask")["isError"])
+        self.assertEqual(len(codex.shared), 2)
+        self.assertNotIn("quince", json.dumps([r["messages"] for r in requests]))
+
+    def test_links_saved_without_consent_ask_again(self):
+        """Versions up to 0.5.0 did not record it."""
+        _, codex, requests = self.run_work([DONE] * 2)
+        codex.say("goal plum")
+        codex.delegate("one", "ask")
+        path = next((codex.home / "agent-plus-one").glob("*.json"))
+        state = json.loads(path.read_text())
+        self.assertTrue(state.pop("agreed"))
+        path.write_text(json.dumps(state))
+        codex.delegate("two", "ask")
+        self.assertEqual(len(codex.shared), 2)
+        self.assertEqual(json.dumps(requests[-1]["messages"]).count("plum"), 1)  # a new Claude session
+
     def test_model_cannot_decide_about_sharing(self):
         _, codex, _ = self.run_work([DONE])
         codex.say("goal plum")
@@ -325,7 +371,7 @@ class EndToEnd(unittest.TestCase):
 class Account(unittest.TestCase):
     """Which Claude account a run may use. The keys and tokens here are fake."""
 
-    def start(self, replies, settings=None, key=None, **options):
+    def start(self, replies, settings=None, key=None, keychain=None, **options):
         context = loopback(replies)
         work, env, requests = context.__enter__()
         self.addCleanup(context.__exit__, None, None, None)
@@ -333,6 +379,15 @@ class Account(unittest.TestCase):
         env["CLAUDE_CODE_OAUTH_TOKEN"] = "fake-subscription"  # stands in for a subscription sign-in
         if key:
             env["ANTHROPIC_API_KEY"] = key
+        # Stands in for macOS's command, so that the tests never look into a real keychain.
+        fake = work.parent / "bin/security"
+        fake.parent.mkdir()
+        fake.write_text("#!/bin/sh\n" + (
+            f'case "$*" in "find-generic-password -s agent-plus-one") ;; '
+            f'"find-generic-password -s agent-plus-one -w") echo {keychain} ;; *) exit 2 ;; esac\n'
+            if keychain else "exit 44\n"))
+        fake.chmod(0o755)
+        env["PATH"] = f"{fake.parent}:{env['PATH']}"
         codex = Codex(work, env, **options)
         self.addCleanup(codex.close)
         if settings is not None:
@@ -350,12 +405,12 @@ class Account(unittest.TestCase):
     def test_subscription_is_refused_by_default(self):
         _, codex, requests = self.start([DONE])
         codex.say("goal plum")
-        self.assert_nothing_sent(codex, requests, codex.delegate("one", "ask"), "not an API key")
+        self.assert_nothing_sent(codex, requests, codex.delegate("one", "ask"), "no API key is set up")
 
     def test_model_cannot_turn_the_subscription_on(self):
         _, codex, requests = self.start([DONE])
         result = codex.delegate("one", "ask", allowSubscription=True)
-        self.assert_nothing_sent(codex, requests, result, "not an API key")
+        self.assert_nothing_sent(codex, requests, result, "no API key is set up")
 
     def test_subscription_runs_when_the_user_turns_it_on(self):
         _, codex, requests = self.start([DONE], {"allowSubscription": True})
@@ -395,7 +450,7 @@ class Account(unittest.TestCase):
         _, codex, requests = self.start([DONE], {"apiKeyHelper": "echo fake-helper-key"})
         codex.say("goal plum")
         self.assert_check(codex, requests, "is set up", "an API key from apiKeyHelper", "waits for your approval",
-                          "can be shared after you agree", "was not tested")
+                          "can be shared after you agree", "Anthropic accepts the key")
 
     def test_check_marks_the_subscription(self):
         _, codex, requests = self.start([DONE], {"allowSubscription": True}, sandbox="read-only")
@@ -404,10 +459,41 @@ class Account(unittest.TestCase):
 
     def test_check_says_what_is_wrong(self):
         _, codex, requests = self.start([DONE])
-        self.assert_check(codex, requests, "is not ready", "not an API key", "config.json")
+        self.assert_check(codex, requests, "is not ready", "no API key is set up", "security add-generic-password",
+                          "Do not paste the key into this chat")
         (codex.home / "agent-plus-one").mkdir(exist_ok=True)
         (codex.home / "agent-plus-one/config.json").write_text('{"apiKeyHelper": "echo fake-helper-key; false"}')
         self.assert_check(codex, requests, "is not ready", "gave no key")
+
+    def test_key_in_the_keychain_needs_no_settings_file(self):
+        _, codex, requests = self.start([DONE], keychain="fake-keychain-key")
+        self.assert_check(codex, requests, "is set up", "an API key from your keychain", "Anthropic accepts the key")
+        codex.delegate("one", "ask")
+        self.assertEqual(requests[-1]["x_api_key"], "fake-keychain-key")
+        codex.choose("opus", "high")  # saves only these, not the command for the key
+        self.assertEqual(json.loads((codex.home / "agent-plus-one/config.json").read_text()),
+                         {"model": "opus", "effort": "high"})
+
+    def test_a_key_in_the_keychain_does_not_change_who_pays(self):
+        _, codex, requests = self.start([DONE], {"allowSubscription": True}, keychain="fake-keychain-key")
+        self.assertIn("This ran on your Claude sign-in", codex.delegate("one", "ask")["content"][0]["text"])
+        self.assertIsNone(requests[-1]["x_api_key"])
+
+    def test_environment_key_comes_before_the_keychain(self):
+        _, codex, requests = self.start([DONE], key="fake-env-key", keychain="fake-keychain-key")
+        self.assert_check(codex, requests, "an API key from ANTHROPIC_API_KEY", "Anthropic accepts the key")
+        codex.delegate("one", "ask")
+        self.assertEqual(requests[-1]["x_api_key"], "fake-env-key")
+
+    def test_check_says_when_a_key_is_refused(self):
+        _, codex, requests = self.start([], keychain="fake-refused-key")
+        self.assert_check(codex, requests, "is not ready", "does not accept the API key from your keychain",
+                          "security add-generic-password -U")
+        path = codex.home / "agent-plus-one/config.json"
+        path.parent.mkdir(exist_ok=True)
+        for helper in ("echo fake-refused-key", "echo not a key"):
+            path.write_text(json.dumps({"apiKeyHelper": helper}))
+            self.assert_check(codex, requests, "is not ready", "does not accept the API key from apiKeyHelper")
 
     def test_chosen_defaults_are_used_and_a_request_can_override_them(self):
         _, codex, requests = self.start([DONE] * 3, {"apiKeyHelper": "echo fake-helper-key", "other": "é"})

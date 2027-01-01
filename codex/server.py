@@ -31,6 +31,7 @@ EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 MODELS = ["opus", "sonnet", "haiku"]  # names Claude Code resolves to the latest of each, on Bedrock too
 NO_DEFAULT = "Claude Code's default"
 MODEL_NAME = re.compile(r"[A-Za-z0-9][\w.:/\[\]-]*")
+KEYCHAIN = "security find-generic-password -s agent-plus-one"  # finds the key; with -w, prints it
 READ_TOOLS = ("Read", "Glob", "Grep")
 GATED_TOOLS = ("Edit", "Write", "Bash")
 HOOK_WAIT = 24 * 60 * 60  # seconds a proposed operation may wait for the person
@@ -81,7 +82,7 @@ TOOL = {
 CHECK = {
     "name": "check",
     "description": "Report whether Agent +1 can run Claude Code here, and which account would pay. Calls no model "
-                   "and sends nothing. Use when the user asks for --check or whether Agent +1 is set up.",
+                   "and sends nothing from the chat. Use when the user asks for --check or whether Agent +1 is set up.",
     "inputSchema": {"type": "object", "properties": {}},
     "annotations": {"readOnlyHint": True},
 }
@@ -222,6 +223,55 @@ def user_settings():
     return given
 
 
+def account_settings():
+    """The user's settings, with the key they stored in the macOS keychain under this plugin's name.
+    Anything else they set up comes first, so storing a key never changes which account pays."""
+    given = user_settings()
+    if (not given.get("apiKeyHelper") and given.get("allowSubscription") is not True
+            and not any(os.environ.get(name) for name in
+                        ("ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE"))
+            and shutil.which("security")
+            and not subprocess.run(KEYCHAIN.split(), stdin=subprocess.DEVNULL, capture_output=True,
+                                   timeout=60).returncode):
+        given["apiKeyHelper"] = KEYCHAIN + " -w"
+    return given
+
+
+def key_steps(problem):
+    """What to do about a missing or refused key. The key itself never goes through a chat or a form."""
+    create = "Create an API key at https://platform.claude.com/settings/keys"
+    if not shutil.which("security"):
+        return (f"{problem}\n\n1. {create}\n2. Set it up as described in "
+                "https://github.com/khakis73/agent-plus-one/blob/main/docs/claude-code-from-codex.md#api-key\n"
+                "3. Run $plus-one --check again.\n\nDo not paste the key into this chat.")
+    return (f"{problem}\n\n1. {create}\n"
+            "2. Run this in Terminal. It asks for the key twice and shows nothing as you paste it:\n\n"
+            "```sh\nsecurity add-generic-password -U -a \"$USER\" -s agent-plus-one -w\n```\n\n"
+            "3. Run $plus-one --check again.\n\nDo not paste the key into this chat.")
+
+
+def key_status(helper, cwd):
+    """Ask Anthropic whether it accepts the key, by listing models, which is free.
+    True or False, or None if that could not be found out. The key is not kept, and not put in an argument,
+    where other programs could see it."""
+    try:
+        if helper:
+            key = subprocess.run(["/bin/sh", "-c", helper], cwd=cwd, stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=60).stdout.strip()
+        else:
+            key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        if not re.fullmatch(r"[\w.~+/=-]+", key, re.ASCII):
+            return False  # for example two lines, or the command that was copied instead of the key
+        base = os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
+        code = subprocess.run(["curl", "-q", "-sS", "-o", os.devnull, "-w", "%{http_code}", "--max-time", "15",
+                               "-H", "anthropic-version: 2023-06-01", "-K", "-", f"{base}/v1/models?limit=1"],
+                              input=f'header = "x-api-key: {key}"\n', capture_output=True, text=True,
+                              timeout=30).stdout
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return {"200": True, "401": False}.get(code)
+
+
 def save_defaults(model, effort):
     """Change only these two, in the file as it is now. None removes one."""
     given = user_settings()
@@ -260,6 +310,8 @@ def check_account(claude, cwd, settings):
             ran = subprocess.run(["/bin/sh", "-c", helper], cwd=cwd, stdin=subprocess.DEVNULL,
                                  capture_output=True, timeout=60)
             if ran.returncode or not ran.stdout.strip():
+                if helper == KEYCHAIN + " -w":
+                    raise ValueError(key_steps("Nothing was sent: the API key in your keychain could not be read."))
                 raise ValueError(f"Nothing was sent: the apiKeyHelper in {settings_path()} gave no key.")
             given = ["--settings", json.dumps({"apiKeyHelper": helper})]
         status = subprocess.run([claude, "--restricted", *given, "auth", "status", "--json"], cwd=cwd,
@@ -272,14 +324,12 @@ def check_account(claude, cwd, settings):
         account = {}
     if account.get("apiKeySource") or account.get("authMethod") == "third_party":
         return account.get("apiProvider"), account.get("apiKeySource"), ""
-    see = f'See "API key" in the Agent +1 README. Settings file: {settings_path()}'
     if account.get("loggedIn") is False:
-        raise ValueError(f"Nothing was sent: Claude Code has no API key and is not signed in. {see}")
+        raise ValueError(key_steps("Nothing was sent: no API key is set up."))
     if settings.get("allowSubscription") is not True:
-        raise ValueError(
-            "Nothing was sent: this would run on your Claude sign-in, not an API key. Agent +1 uses an API key "
-            "by default, because Anthropic's terms do not clearly allow a tool like this to use a subscription. "
-            f"Only you can change that. {see}")
+        raise ValueError(key_steps(
+            "Nothing was sent: no API key is set up, and your Claude sign-in is not used by default, because "
+            "Anthropic's terms do not clearly allow a tool like this to use a subscription."))
     return account.get("apiProvider"), None, ("This ran on your Claude sign-in, not an API key. "
                                               "Anthropic's terms do not clearly allow that.")
 
@@ -310,14 +360,22 @@ def check(params):
         except subprocess.TimeoutExpired:
             version = ""
         lines.append(f"Claude Code: {version or 'version unknown'}, {claude}")
-        settings = user_settings()
+        settings = account_settings()
         provider, source, billing = check_account(claude, cwd, settings)
+        helper = settings.get("apiKeyHelper") if source == "apiKeyHelper" else None
+        accepted = key_status(helper, cwd) if source in ("apiKeyHelper", "ANTHROPIC_API_KEY") else None
+        if accepted is False:
+            if helper == KEYCHAIN + " -w":
+                raise ValueError(key_steps("Anthropic does not accept the API key from your keychain."))
+            raise ValueError(f"Anthropic does not accept the API key from {source}. Replace it where you keep it, "
+                             "then run $plus-one --check again. Do not paste the key into this chat.")
     except (OSError, ValueError) as exc:
         return RELAY + "\n".join(["Agent +1 is not ready.", "", *(f"- {line}" for line in lines), f"- Problem: {exc}"])
     if billing:
         account = "your Claude sign-in, counted toward your subscription (not recommended)"
     elif source:
-        account = f"an API key from {source}, billed to that key's account"
+        where = "your keychain" if helper == KEYCHAIN + " -w" else source
+        account = f"an API key from {where}, billed to that key's account"
     else:
         account = f"{provider}, billed to your account there"
     lines.append(f"Runs on: {account}")
@@ -332,6 +390,8 @@ def check(params):
         lines.append("This chat: " + ("its log is not on this computer, so Codex writes down what Claude needs and "
                                       "you approve the text" if history is None else "can be shared after you agree"))
     return RELAY + "\n".join(["Agent +1 is set up.", "", *(f"- {line}" for line in lines), "",
+                              "Anthropic accepts the key. No model was called, so the account's credit was not checked."
+                              if accepted else
                               "No model was called, so whether the provider accepts the credentials was not tested. "
                               "A short $plus-one question will show that."])
 
@@ -384,7 +444,7 @@ class Server:
                 self.send({"id": ident, "result": {
                     "protocolVersion": message["params"]["protocolVersion"],
                     "capabilities": {"tools": {}, "experimental": {"codex/sandbox-state-meta": {}}},
-                    "serverInfo": {"name": "agent-plus-one", "version": "0.5.0"}}})
+                    "serverInfo": {"name": "agent-plus-one", "version": "0.6.0"}}})
             elif method == "tools/list":
                 self.send({"id": ident, "result": {"tools": [TOOL, CHECK, SETTINGS]}})
             elif method == "tools/call":
@@ -516,14 +576,14 @@ class Server:
 
         with tempfile.TemporaryDirectory(prefix="ap1-") as folder:
             # Whether to share is never an argument: the model would answer for the person.
-            state, messages, omitted, alone = {}, [], 0, ""
+            state, messages, omitted, alone, agreed = {}, [], 0, "", False
             history, policy = context.read_chat(thread)
             if policy == "never" and mode == "work":
                 raise ValueError("This Codex chat's approval policy is 'never', so it cannot show you Claude's "
                                  "requests. Nothing was sent. Work mode needs a policy that allows questions.")
             # Before asking to share: there is no point if the run would be refused.
             claude = claude_path()
-            settings = user_settings()
+            settings = account_settings()
             helper = settings.get("apiKeyHelper")
             model, effort = model or settings.get("model"), effort or settings.get("effort")
             provider, _, billing = check_account(claude, cwd, settings)
@@ -547,19 +607,21 @@ class Server:
                 background = ""  # the real log is there, so a retelling is never used
             if share:
                 state = context.load_state(thread, cwd, provider)
-                seen = state.get("seen", 0)
-                if state and context.digest(history[:seen]) != state["digest"]:
-                    state, seen = {}, 0  # the chat was rolled back: start over and ask again
+                # A session alone is no consent: it may have started before anything was said.
+                seen, agreed = state.get("seen", 0), state.get("agreed") is True
+                if state and (context.digest(history[:seen]) != state["digest"] or seen and not agreed):
+                    # Rolled back, or saved by a version that did not record consent: start over and ask again.
+                    state, seen, agreed = {}, 0, False
                 messages, omitted = context.newest(history[seen:])
-                if not state and messages:
-                    share = self.confirm_sharing(call_id, messages, omitted, cwd, folder)
+                if messages and not agreed:
+                    share = agreed = self.confirm_sharing(call_id, messages, omitted, cwd, folder)
                     if not share:
-                        messages, omitted = [], 0
+                        state, messages, omitted = {}, [], 0
             before = context.snapshot(cwd) if mode == "work" else None
             text = prompt(messages, omitted, task, background)
             result, notes = self.run(call_id, claude, helper, text, mode, cwd, folder, model, effort, state.get("session"))
             if share:
-                context.save_state(thread, {"cwd": cwd, "provider": provider, "session": result["session_id"],
+                context.save_state(thread, {"cwd": cwd, "provider": provider, "session": result["session_id"], "agreed": agreed,
                                             "seen": len(history), "digest": context.digest(history)})
             (edited, refused, unanswered), text = notes, result["result"] + "\n\nAnswered by Claude Code (via Agent +1)."
             if billing:
