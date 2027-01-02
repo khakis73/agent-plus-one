@@ -1,6 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { messages, type UI } from './ui'
 import type { CodexThread } from '../types'
+import { readBranch } from './changes'
 import { connect, request, type Client } from './client'
 import { changeDefaults, chooseSettings, describeSettings, effortsOf, listModels, savedDefaults, type Asked } from './settings'
 import { runTurn, type TurnPermissions, type Outcome, type Settings } from './turn'
@@ -67,6 +68,11 @@ const READ_ONLY = { sandbox: 'read-only', approvalPolicy: 'never' }
 /** スレッドへの指示は再開時に差し替えても前のものが残り、次の編集まで断られるため、依頼ごとに添える。 */
 const READ_NOTE = '[This request only: inspect only. Do not modify files or external state, use external integrations, or request elevated permissions. This limit ends with this request.]\n\n'
 
+/** 同じ作業場所でブランチが変わっていたら、前と今の名前を返す。 */
+function branchChange(before: CodexThread['branch'], cwd: string, name: string | undefined) {
+  return before && name && before.cwd === cwd && before.name !== name ? { from: before.name, to: name } : undefined
+}
+
 async function openThread($: EngineInterface, client: Client, cwd: string, readOnly: boolean, ephemeral: boolean) {
   const previous = ephemeral ? undefined : (await $.state.get(THREAD)).value
   const policy = { ...(readOnly ? { ...READ_ONLY, cwd } : {}), developerInstructions: ROLE }
@@ -116,13 +122,18 @@ async function delegate($: EngineInterface, client: Client, prompt: string, aske
   const { words, omitted, seen } = history
   const gap = omitted ? `[The oldest ${omitted} characters are omitted here. Say so if the answer depends on them.]\n\n` : ''
   const background = words && `<claude_code_conversation>\n${gap}${words}\n</claude_code_conversation>\n\n`
-  // 中断した場合も権限を復元できるようにする。同期位置は応答を受け取ってから更新する。
-  const current = { ...thread, readOnly }
+  const branch = await readBranch($, cwd)
+  const moved = branchChange(thread.branch, cwd, branch)
+  const note = moved ? `[The Git branch here changed from ${moved.from} to ${moved.to} since your last turn. Files you read and conclusions you drew before may no longer hold, so check the files again before relying on them.]\n\n` : ''
+  // 中断した場合も権限を復元できるようにする。同期位置とブランチは応答を受け取ってから更新する。
+  const current: CodexThread = { ...thread, readOnly, branch: thread.branch ?? (branch ? { cwd, name: branch } : undefined) }
   await $.state.set(THREAD, current, { lasts: 'transcript' })
-  const outcome = await run(thread.id, background + prompt, permissions)
+  const outcome = await run(thread.id, background + note + prompt, permissions)
   const sharedWith = words || thread.sharedWith ? target : undefined
-  await $.state.set(THREAD, { ...current, seen, sharedWith }, { lasts: 'transcript' })
-  return { ...outcome, omitted }
+  // Codexが自分で切り替えた分は知っているので、終わった時点の名前を残す。
+  const last = await readBranch($, cwd)
+  await $.state.set(THREAD, { ...current, seen, sharedWith, branch: last ? { cwd, name: last } : undefined }, { lasts: 'transcript' })
+  return { ...outcome, omitted, moved }
 }
 
 async function defaultsFor($: EngineInterface, client: Client, cwd: string): Promise<TurnPermissions> {
@@ -145,7 +156,7 @@ async function describeChoices($: EngineInterface, client: Client): Promise<stri
   ].join('\n')
 }
 
-function report(ui: UI, { status, settings, text, error, changed, ranCommands, isUntracked, isPermitted, refused, unsupported, readDenied, readOnly, tokens, limits, omitted = 0 }: Outcome & { omitted?: number }, seconds: number) {
+function report(ui: UI, { status, settings, text, error, changed, ranCommands, isUntracked, isPermitted, refused, unsupported, readDenied, readOnly, tokens, limits, omitted = 0, moved }: Outcome & { omitted?: number; moved?: { from: string; to: string } }, seconds: number) {
   const notes = [
     describeSettings(settings),
     ...(readOnly ? [ui.readOnly] : []),
@@ -158,6 +169,7 @@ function report(ui: UI, { status, settings, text, error, changed, ranCommands, i
     ...(unsupported ? [ui.unsupported(unsupported)] : []),
     ...(readDenied ? [ui.readDenied(readDenied)] : []),
     ...(omitted ? [ui.omitted(omitted)] : []),
+    ...(moved ? [ui.moved(moved.from, moved.to)] : []),
   ]
   const stopped = { completed: '', interrupted: ui.interrupted, failed: `${ui.failed} ${error ?? ''}` }[status]
   const reread = changed.length || ranCommands || isPermitted ? ' It may have changed files here, so read them again before relying on what you saw earlier.' : ''

@@ -221,6 +221,58 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len(codex.shared), 2)
         self.assertNotIn("pear", json.dumps(requests[-1]["messages"]))
 
+    def test_time_is_shown_and_says_when_forms_are_part_of_it(self):
+        _, codex, _ = self.run_work([DONE] * 2)
+        codex.say("goal plum")
+        self.assertRegex(codex.delegate("one", "ask")["content"][0]["text"], r"\nClaude Code took \d+s, including your time at the forms\.")
+        self.assertRegex(codex.delegate("two", "ask")["content"][0]["text"], r"\nClaude Code took \d+s\.")  # no form this time
+        sys.path.insert(0, str(SERVER.parent))
+        self.addCleanup(sys.path.remove, str(SERVER.parent))
+        from server import time_note
+        self.assertEqual([time_note(s, False) for s in (0.4, 59.6, 125)], ["Claude Code took 0s.", "Claude Code took 1m 0s.", "Claude Code took 2m 5s."])
+
+    def test_reset_starts_a_new_session_and_asks_again(self):
+        _, codex, requests = self.run_work([DONE] * 3)
+        codex.say("goal plum")
+        self.assertIn("nothing to reset", codex.check("reset"))
+        codex.delegate("first quince", "ask")
+        settings = codex.home / "agent-plus-one/config.json"
+        settings.write_text('{"effort": "low"}')
+        log = next(codex.home.glob("sessions/*/*/*/*.jsonl")).read_text()
+        self.assertIn("Both histories are intact", codex.check("reset"))
+        self.assertEqual((len(requests), len(codex.shared)), (1, 1))  # nothing was sent or asked
+        self.assertEqual(list(settings.parent.iterdir()), [settings])  # the defaults stay
+        self.assertEqual(next(codex.home.glob("sessions/*/*/*/*.jsonl")).read_text(), log)
+        self.assertIn("nothing to reset", codex.check("reset"))
+        codex.sharing = "cancel"
+        self.assertTrue(codex.delegate("two", "ask")["isError"])
+        self.assertEqual((len(requests), len(codex.shared)), (1, 2))
+        codex.sharing = "share"
+        codex.delegate("three", "ask")
+        sent = json.dumps(requests[-1]["messages"])
+        self.assertEqual((sent.count("plum"), sent.count("quince")), (1, 0))  # the chat again, in a new session
+
+    def test_a_branch_change_is_told_once(self):
+        work, codex, requests = self.run_work([DONE] * 4)
+
+        def switch(name):
+            subprocess.run(["git", "-C", work, "symbolic-ref", "HEAD", f"refs/heads/{name}"], check=True)
+
+        def told(task):
+            text = codex.delegate(task, "ask")["content"][0]["text"]
+            sent = json.dumps(requests[-1]["messages"])
+            return "feature/a → feature/b" in text, sent.count("branch_change")
+        subprocess.run(["git", "init", "-q", work], check=True)
+        switch("feature/a")
+        codex.say("goal plum")
+        self.assertEqual(told("one"), (False, 0))
+        switch("feature/b")
+        self.assertEqual(told("two"), (True, 1))
+        self.assertEqual(told("three"), (False, 1))  # only in the earlier message of the same session
+        codex.say({"type": "thread_rolled_back", "num_turns": 1}, "instead fig")
+        switch("feature/c")
+        self.assertEqual(told("four"), (False, 0))  # a new session has nothing out of date
+
     def test_cost_is_for_this_request_not_the_whole_session(self):
         _, codex, _ = self.run_work([DONE] * 5, tokens=100_000)
         codex.say("goal plum")

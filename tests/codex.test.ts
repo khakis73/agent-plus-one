@@ -17,14 +17,18 @@ const readOnlyPrompt = (prompt: string) => new RegExp(`^\\[This request only: in
 
 const ran = (command: string, type = 'unknown'): Message => ({ method: 'item/completed', params: { ...MAIN, item: { type: 'commandExecution', id: 'c1', command, status: 'completed', commandActions: [{ type, command }] } } })
 
+/** Codexから何も届かない時間。 */
+const quiet = (ms: number): Message => ({ method: 'test/quiet', params: { ms } })
+
 /** filesは、コミットとの差があるファイルと内容。 */
-type Repo = { head?: string; files?: Record<string, string>; committed?: string[]; prefix?: string }
-function inRepo(argv: string[], state?: Repo): string | undefined {
+type Repo = { /** nullなら、コミットを直接開いている。 */ branch?: string | null; head?: string; files?: Record<string, string>; committed?: string[]; prefix?: string }
+function inRepo(argv: string[], state?: Repo): string | null | undefined {
   if (!state) return undefined
-  const { head = 'h1', files = {}, committed = [], prefix = '' } = state
+  const { branch = 'main', head = 'h1', files = {}, committed = [], prefix = '' } = state
   const list = (entries: string[]) => entries.map(entry => `${entry}\0`).join('')
   if (argv[0] === 'cksum') return argv.slice(1).flatMap(path => files[path.slice('/repo/'.length)] ? [`${files[path.slice('/repo/'.length)]} 1 ${path}\n`] : []).join('')
   if (argv.includes('--show-toplevel')) return `/repo\n${prefix}\n`
+  if (argv.includes('symbolic-ref')) return branch === null ? null : `${branch}\n`
   if (argv.includes('HEAD')) return `${head}\n`
   if (argv.includes('status')) return list(Object.keys(files).map(path => ` M ${path}`))
   if (argv.includes('diff')) return list(committed)
@@ -79,8 +83,12 @@ function world(on: On, { turns = [[says('ok'), done()]], answers = [], rows = []
     }
   }
 
-  on('ui.status', () => ({ value: undefined }))
-  on('clock.now', () => ({ value: 0 }))
+  const clock = mock.clock(on)
+  const statuses: (string | undefined)[] = []
+  on('ui.status', (_, e) => {
+    statuses.push((e as unknown as { text?: string }).text)
+    return { value: undefined }
+  })
   on('session.info', () => ({ value: { scratchpadDir: scratchpad || undefined } as never }))
   on('fs.write', (_, e) => {
     const { path, text } = e as unknown as { path: string; text: string }
@@ -95,7 +103,7 @@ function world(on: On, { turns = [[says('ok'), done()]], answers = [], rows = []
   on('process.run', (_, e) => {
     const { argv } = e as unknown as { argv: string[] }
     const stdout = argv[0] === '/bin/sh' ? (installed ? '/fake/codex' : '') : inRepo(argv, repo[started ? 1 : 0])
-    return { value: { exitCode: stdout === undefined ? 128 : 0, stdout: stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: stdout === undefined ? 128 : stdout === null ? 1 : 0, stdout: stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('process.open', () => ({ value: {} }))
   on('process.close', () => ({ value: undefined }))
@@ -131,13 +139,17 @@ function world(on: On, { turns = [[says('ok'), done()]], answers = [], rows = []
     } else if (!message.method) play()
     return { value: undefined }
   })
-  on('process.read', () => {
+  on('process.read', async () => {
     if (crash) {
       const text = crash
       crash = ''
       return { value: { stream: 'stderr' as const, text } }
     }
-    const next = outbox.shift()
+    let next = outbox.shift()
+    if (next?.method === 'test/quiet') {
+      await clock.sleep(next.params.ms)
+      next = outbox.shift()
+    }
     if (!next) return { value: { exit: { code: 1, signal: null } } }
     return { value: { stream: 'stdout' as const, text: `${JSON.stringify(next)}\n` } }
   })
@@ -160,7 +172,7 @@ function world(on: On, { turns = [[says('ok'), done()]], answers = [], rows = []
   const of = (method: string) => sent.filter(m => m.method === method).map(m => m.params)
   const promptOf = (turn: number) => String(of('turn/start')[turn]?.input[0].text)
   const replies = () => sent.filter(m => !m.method)
-  return { place, config, asked, buttons, shown, files, of, promptOf, replies, rows }
+  return { clock, statuses, place, config, asked, buttons, shown, files, of, promptOf, replies, rows }
 }
 
 describe('会話の文脈', () => {
@@ -221,6 +233,36 @@ describe('会話の文脈', () => {
     await codex($, '質問')
     expect(of('turn/start')[0].cwd).toBe(undefined)
     expect(of('turn/start')[1]).toMatchObject({ threadId: 'T1', cwd: '/moved', approvalPolicy: 'on-request', approvalsReviewer: 'user', sandboxPolicy: { type: 'readOnly' } })
+  })
+
+  test('ブランチが変わったら1回だけCodexに伝え、人にも見せる', async ($, on) => {
+    const now: Repo = { branch: 'feature/a' }
+    const turn = (n: number) => [says('ok'), done('completed', null, `U${n}`)]
+    const { promptOf } = world(on, { repo: [now, now], turns: [1, 2, 3, 4, 5].map(turn) })
+    expect((await codex($, '質問1')).text).not.toContain('branch')
+    now.branch = 'feature/b'
+    // 単発の依頼は前の話を知らないので、伝えない。次の依頼には残す。
+    await codex($, '--no-context 単発')
+    expect(promptOf(1)).toBe('単発')
+    expect((await codex($, '質問2')).text).toContain('feature/a → feature/b')
+    expect(promptOf(2)).toMatch(/^\[The Git branch here changed from feature\/a to feature\/b [^\n]*\]\n\n質問2$/)
+    expect((await codex($, '質問3')).text).not.toContain('branch')
+    expect(promptOf(3)).toBe('質問3')
+    now.branch = null
+    await codex($, '質問4')
+    expect(promptOf(4)).toContain('from feature/b to detached HEAD')
+  })
+
+  test('Codexが自分で切り替えたブランチや、別の作業場所のブランチは伝えない', async ($, on) => {
+    const now: Repo = { branch: 'feature/b' }
+    const { promptOf, place } = world(on, { repo: [{ branch: 'feature/a' }, now], turns: [1, 2, 3].map(n => [says('ok'), done('completed', null, `U${n}`)]) })
+    await codex($, '質問1')
+    await codex($, '質問2')
+    expect(promptOf(1)).toBe('質問2')
+    place.cwd = '/moved'
+    now.branch = 'main'
+    await codex($, '質問3')
+    expect(promptOf(2)).toBe('質問3')
   })
 
   test('長い会話を省いたら、Codexにも人にも伝える', async ($, on) => {
@@ -694,6 +736,76 @@ describe('シェルでの変更', () => {
       expect(text).not.toContain('Edited')
       expect(text).not.toContain('could not check')
     }
+  })
+})
+
+describe('進捗の表示', () => {
+  const item = (type: string, id: string, more: object, threadId = 'T1') => {
+    const at = (method: string, status: string): Message => ({ method, params: { threadId, turnId: 'U1', item: { type, id, status, ...more } } })
+    return { start: at('item/started', 'inProgress'), end: at('item/completed', 'completed'), declined: at('item/completed', 'declined'), failed: at('item/completed', 'failed') }
+  }
+  const shell = (id: string, command: string, action: object, threadId?: string) => item('commandExecution', id, { command, cwd: CWD, commandActions: [action] }, threadId)
+
+  test('何も届かない間も経過時間を進め、終わったら消して止める', async ($, on) => {
+    const { clock, statuses } = world(on, { turns: [[quiet(65_400), says('ok'), done()]] })
+    const running = codex($, 'test')
+    await clock.settle()
+    expect(statuses.at(-1)).toBe('Codex · 0s · Thinking')
+    await clock.advance(42_000)
+    expect(statuses.at(-1)).toBe('Codex · 42s · Thinking')
+    await clock.advance(23_400)
+    expect((await running).text).toContain('65s')
+    expect(statuses.at(-2)).toContain('1m 5s')
+    expect(statuses.at(-1)).toBe(undefined)
+    const { length } = statuses
+    await clock.advance(5_000)
+    expect(statuses.length).toBe(length)
+  })
+
+  test('作業の内容と済んだ数を見せ、同じファイルは1件と数える', async ($, on) => {
+    const read = shell('c1', 'cat src/a.ts', { type: 'read', command: 'cat src/a.ts', name: 'a.ts', path: `${CWD}/src/a.ts` })
+    const again = shell('c2', 'head src/a.ts', { type: 'read', command: 'head src/a.ts', name: 'a.ts', path: 'src/a.ts' })
+    const search = shell('c3', 'rg refund', { type: 'search', command: 'rg refund', query: 'refund', path: null })
+    const run = shell('c4', 'npm\n  test', { type: 'unknown', command: 'npm test' })
+    const edit = item('fileChange', 'f1', { changes: [{ path: `${CWD}/src/a.ts`, kind: { type: 'update' }, diff: '+a' }] })
+    const { statuses } = world(on, { turns: [[...[read, again, search, run, edit].flatMap(({ start, end }) => [start, end]), done()]] })
+    await codex($, 'test')
+    expect(statuses).toEqual([
+      'Codex · 0s · Thinking',
+      'Codex · 0s · Reading src/a.ts',
+      'Codex · 0s · Thinking · 1 read',
+      'Codex · 0s · Reading src/a.ts · 1 read',
+      'Codex · 0s · Thinking · 1 read',
+      'Codex · 0s · Searching refund · 1 read',
+      'Codex · 0s · Thinking · 1 read',
+      'Codex · 0s · Running: npm test · 1 read',
+      'Codex · 0s · Thinking · 1 read, 1 command',
+      'Codex · 0s · Editing src/a.ts · 1 read, 1 command',
+      'Codex · 0s · Thinking · 1 read, 1 command, 1 edited',
+      undefined,
+    ])
+  })
+
+  test('同時に動く作業は、IDが同じでもスレッドごとに区別し、失敗は数えて拒否は数えない', async ($, on) => {
+    const main = shell('c1', 'npm test', { type: 'unknown', command: 'npm test' })
+    const sub = shell('c1', 'make', { type: 'unknown', command: 'make' }, 'T2')
+    const { statuses } = world(on, { turns: [[main.start, sub.start, sub.declined, main.failed, done()]] })
+    await codex($, 'test')
+    expect(statuses).toEqual([
+      'Codex · 0s · Thinking', 'Codex · 0s · Running: npm test', 'Codex · 0s · Running: make',
+      'Codex · 0s · Running: npm test', 'Codex · 0s · Thinking · 1 command', undefined,
+    ])
+  })
+
+  test('日本語でも表示し、途中で落ちても消す', async ($, on) => {
+    const long = shell('c1', 'x'.repeat(200), { type: 'unknown', command: 'x' })
+    const { statuses } = world(on, { turns: [[long.start]] })
+    await codex($, '--lang ja')
+    await codex($, 'test')
+    expect(statuses[0]).toBe('Codex · 0秒 · 推論中')
+    expect(statuses[1]).toContain('実行中: xxx')
+    expect(statuses[1]?.endsWith('…')).toBe(true)
+    expect(statuses.at(-1)).toBe(undefined)
   })
 })
 

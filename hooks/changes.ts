@@ -35,6 +35,17 @@ export async function changedSince($: EngineInterface, { cwd, root, prefix, head
   }
 }
 
+/** 今のブランチ名。Gitの管理外ならundefined。 */
+export async function readBranch($: EngineInterface, cwd: string): Promise<string | undefined> {
+  try {
+    const { exitCode, stdout } = await $.process.run(['git', '-C', cwd, 'symbolic-ref', '--short', '-q', 'HEAD'])
+    // ブランチを使わずにコミットを直接開いているときは1で終わる。
+    return exitCode === 1 ? 'detached HEAD' : exitCode === 0 ? stdout.trim() || undefined : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function git($: EngineInterface, cwd: string, args: string[]): Promise<string> {
   const { exitCode, stdout, isStdoutTruncated } = await $.process.run(['git', '--no-optional-locks', '-C', cwd, ...args])
   if (exitCode !== 0 || isStdoutTruncated) throw new Error('git failed')

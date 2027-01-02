@@ -79,13 +79,19 @@ Keep any other settings in the file, such as `apiKeyHelper`. The model here is u
 
 Until you choose, Claude Code's own defaults apply. With Claude Code 2.1.358 these were Opus 5.6 with an API key or Bedrock, and Sonnet 5.6 with a subscription sign-in, all at medium effort. They may change with the version or your plan.
 
+### Reset
+
+Run `$plus-one --reset` on its own to unlink this chat from its Claude session and clear your consent to share it. Both histories and your default model and effort remain. The next request starts a new session and asks about sharing again. If you share, up to 60,000 characters of this chat are sent again, including Claude's earlier answers.
+
 ### Details
 
 - **Context.** The first time, a form asks whether to share this chat. Claude Code receives up to 60,000 characters of what you and Codex said, excluding tool output, then only new messages. You can read the text first. “task only” sends just the request. You are asked again if the workspace or Claude's provider changes, or the chat is rolled back. Secrets are not redacted.
+- **Branch changes.** In a shared chat, if the Git branch has changed since your last request, Claude is told to check the files again, and the answer says so. The conversation carries on; to keep them apart, start a new chat, or [reset](#reset) and choose “task only”.
 - **Chats without a local log.** Some chats in the ChatGPT app leave no log on your computer, so the plugin cannot read them. Codex then writes down what Claude needs to know, and a form shows you that text each time before it is sent. It is Codex's account, so it may be incomplete.
 - **Approvals.** Each one covers one operation. Read-only commands such as `ls` ask too. Reading files in the workspace does not. The ChatGPT app on iPhone cuts long forms off, so a long request says so at the top and offers “read in parts”, which shows all of it.
 - **Outside the Codex sandbox.** A command you allow runs with your own permissions, not inside the Codex sandbox. Check it before you allow it. In a read-only Codex chat, edits and commands are refused.
 - **Approval policy `never`.** Codex cannot show forms, so edits and commands are refused and questions are sent without the chat.
 - **Edited files.** Listed [the same way as in `/plus-one`](codex-from-claude-code.md#usage), with the same limits. Stopping does not undo completed edits.
+- **Time.** Each answer ends with how long the request took, including your time at the forms. The working time shown by the app is longer, since it also covers Codex's own work.
 - **Estimated cost.** Each answer ends with Claude Code's own estimate at list prices. Your bill may differ, so check the account that pays for the exact amount. On a subscription, it is what the request would have cost at API list prices. The cost of a request that failed or was stopped may be included in the next one. Nothing is shown for a model whose price is unknown, or for the first answer in a chat continued from an older version of the plugin.
 - **Account.** The plugin starts the Claude Code installed on your machine and never reads your Claude sign-in. Before each request it runs the command that prints your API key to check that it gives one, and does not keep the key. Only `--check` sends the key itself, to Anthropic. Usage goes to the key's account or, with [Bedrock](#amazon-bedrock), your AWS account, or counts toward your subscription if you [turned that on](#subscription-not-recommended).

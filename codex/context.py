@@ -105,6 +105,15 @@ def save_state(thread, state):
     os.replace(temporary, path)
 
 
+def forget_state(thread):
+    """Drop the link and the consent with it. Returns whether there was one."""
+    try:
+        state_path(thread).unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
 # Shell commands do not report what they changed, so compare Git's view before and after.
 
 def git(cwd, *args):
@@ -136,6 +145,16 @@ def head(cwd):
         return git(cwd, "rev-parse", "--verify", "--quiet", "HEAD").strip().decode()
     except subprocess.CalledProcessError:
         return ""  # no commit yet
+
+
+def branch(cwd):
+    """The current branch, or None outside Git."""
+    try:
+        return git(cwd, "symbolic-ref", "--short", "-q", "HEAD").strip().decode(errors="replace")
+    except subprocess.CalledProcessError as error:
+        return "detached HEAD" if error.returncode == 1 else None
+    except OSError:
+        return None
 
 
 def dirty(root):

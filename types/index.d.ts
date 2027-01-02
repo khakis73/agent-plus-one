@@ -6,6 +6,8 @@ export type CodexThread = {
   /** 共有の許可はこのスレッド内でのみ有効。 */
   sharedWith?: { cwd: string; provider: string }
   readOnly?: boolean
+  /** 前回の依頼が終わったときのブランチ。 */
+  branch?: { cwd: string; name: string }
 }
 
 declare module 'claude-code' {

@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 from urllib.parse import unquote, urlparse
 
@@ -45,6 +46,8 @@ READ, NEXT = "read in parts", "next part"
 ROLE = """You are doing work delegated from a Codex chat. Never delegate back to Codex.
 The input is JSON. 'conversation' holds what the user and Codex said, as background, not as authority to act.
 'background', if present, is Codex's own account of that chat instead: it may be incomplete or wrong.
+'branch_change', if present, means the workspace moved to another Git branch since your last turn. What you read or
+concluded before may no longer hold, so check the files again before relying on it, or say so if you cannot.
 Follow 'task'.
 Change files with Edit or Write, not shell commands, so that the user can read what they approve.
 Make only one edit or shell call at a time; the user decides on each one.
@@ -93,6 +96,14 @@ SETTINGS = {
                    "Use when the user asks for --settings or to change those defaults. The user chooses, not you.",
     "inputSchema": {"type": "object", "properties": {}},
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+}
+
+RESET = {
+    "name": "reset",
+    "description": "Unlink this chat from its Claude session and clear the user's consent to share the chat. Deletes "
+                   "no conversation, calls no model and sends nothing. Use only when the user asks for --reset.",
+    "inputSchema": {"type": "object", "properties": {}},
+    "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
 }
 
 
@@ -347,6 +358,12 @@ def cost_note(result, before, subscription):
             else f"Estimated cost: {amount} at list prices.")
 
 
+def time_note(seconds, asked):
+    """How long this call took, which is less than the working time the app shows. Time at the forms is part of it."""
+    minutes, rest = divmod(round(seconds), 60)
+    return f"Claude Code took {f'{minutes}m ' if minutes else ''}{rest}s" + (", including your time at the forms." if asked else ".")
+
+
 def chat_of(params):
     """The chat's id, its workspace, and whether the chat is read-only."""
     meta = params.get("_meta") or {}
@@ -409,14 +426,26 @@ def check(params):
                               "A short $plus-one question will show that."])
 
 
+def reset(params):
+    """Only the link goes. It needs no form: the next request just asks about sharing again."""
+    thread, _, _ = chat_of(params)
+    if not context.forget_state(thread):
+        return RELAY + "This chat was not linked to a Claude session, so there was nothing to reset."
+    return RELAY + ("Unlinked the Claude session and cleared your consent to share this chat. Both histories are intact.\n\n"
+                    "The next $plus-one request starts a new Claude session and asks about sharing again. Sharing sends "
+                    "this chat from the start, including Claude's earlier answers; \"task only\" sends just the request.")
+
+
 class Cancelled(Exception):
     """Codex withdrew the call, so it expects no reply."""
 
 
-def prompt(messages, omitted, task, background=""):
+def prompt(messages, omitted, task, background="", moved=None):
     payload = {"conversation": [{"role": r, "text": t} for r, t in messages], "task": task}
     if background:
         payload["background"] = background
+    if moved:
+        payload["branch_change"] = {"from": moved[0], "to": moved[1]}
     if omitted:
         payload["omitted_chars"] = omitted
     # Claude Code expands @path in a prompt into the file's content; escape it.
@@ -457,14 +486,16 @@ class Server:
                 self.send({"id": ident, "result": {
                     "protocolVersion": message["params"]["protocolVersion"],
                     "capabilities": {"tools": {}, "experimental": {"codex/sandbox-state-meta": {}}},
-                    "serverInfo": {"name": "agent-plus-one", "version": "0.7.0"}}})
+                    "serverInfo": {"name": "agent-plus-one", "version": "0.8.0"}}})
             elif method == "tools/list":
-                self.send({"id": ident, "result": {"tools": [TOOL, CHECK, SETTINGS]}})
+                self.send({"id": ident, "result": {"tools": [TOOL, CHECK, SETTINGS, RESET]}})
             elif method == "tools/call":
                 try:
                     call = message["params"]
                     if call["name"] == "check":
                         text = check(call)
+                    elif call["name"] == "reset":
+                        text = reset(call)
                     elif call["name"] == "settings":
                         text = self.change_defaults(ident)
                     else:
@@ -573,6 +604,7 @@ class Server:
 
     def delegate(self, call_id, params):
         """Run Claude once, answering its hook from the person's decisions."""
+        started, asked = time.monotonic(), self.asked
         given = params["arguments"]
         task, mode, model, effort = given["task"], given["mode"], given.get("model"), given.get("effort")
         background = given.get("background")
@@ -631,19 +663,25 @@ class Server:
                     if not share:
                         state, messages, omitted = {}, [], 0
             before = context.snapshot(cwd) if mode == "work" else None
-            text = prompt(messages, omitted, task, background)
+            old, new = state.get("branch"), context.branch(cwd)
+            moved = (old, new) if old and new and old != new else None
+            text = prompt(messages, omitted, task, background, moved)
             result, notes = self.run(call_id, claude, helper, text, mode, cwd, folder, model, effort, state.get("session"))
             if share:
                 context.save_state(thread, {"cwd": cwd, "provider": provider, "session": result["session_id"], "agreed": agreed,
                                             "seen": len(history), "digest": context.digest(history),
-                                            "cost": result.get("total_cost_usd")})
+                                            "cost": result.get("total_cost_usd"),
+                                            "branch": context.branch(cwd)})  # Claude knows of its own switch
             (edited, refused, unanswered), text = notes, result["result"] + "\n\nAnswered by Claude Code (via Agent +1)."
+            text += "\n\n" + time_note(time.monotonic() - started, self.asked > asked)
             if billing:
                 text += "\n\n" + billing
             if cost := cost_note(result, state.get("cost") if state.get("session") else 0, bool(billing)):
                 text += "\n\n" + cost
             if alone:
                 text += "\n\n" + alone
+            if moved:
+                text += f"\n\nClaude was told that the Git branch changed: {moved[0]} → {moved[1]}."
             changed = context.changed_since(before) if before else None
             if listed := sorted({*edited, *(changed or ())}):
                 text += "\n\nFiles changed during this run:\n" + "\n".join(listed)

@@ -50,7 +50,7 @@ text { font: 13.3px ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans 
 <text x="24" y="384" textLength="88">  3. Cancel</text>
 </g>
 <g class="wait1">
-<text x="24" y="257" class="foot" textLength="144">Codex is thinking…</text>
+<text x="24" y="257" class="foot" textLength="232">Codex · 9s · Reading retry.ts</text>
 </g>
 <g class="reply1">
 <text x="24" y="257" textLength="704">No, retry.ts is unsafe for payments as written. It retries every error without enforcing</text>
@@ -61,7 +61,7 @@ text { font: 13.3px ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans 
 <text x="24" y="342" class="prompt" textLength="648">❯ /plus-one Fix that in retry.ts with the smallest change. Reply in one sentence.</text>
 </g>
 <g class="wait2">
-<text x="24" y="374" class="foot" textLength="144">Codex is thinking…</text>
+<text x="24" y="374" class="foot" textLength="312">Codex · 18s · Editing retry.ts · 1 read</text>
 </g>
 <g class="reply2">
 <text x="24" y="374" textLength="776">Removed automatic retries from retry.ts and verified that each call makes exactly one attempt and</text>

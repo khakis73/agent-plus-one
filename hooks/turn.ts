@@ -2,6 +2,7 @@ import type { EngineInterface } from 'claude-code'
 import { askChanges, askCommand, askQuestion, shorten, askExtra, refuse, type Answer, type Change } from './ask'
 import { changedSince, takeSnapshot } from './changes'
 import { receive, request, send, type Client } from './client'
+import { isCommand, showProgress, type Progress } from './progress'
 import type { UI } from './ui'
 
 function editKey(params: { threadId: string; turnId: string }, itemId: string) {
@@ -48,12 +49,20 @@ export type Outcome = {
   limits: LimitGroup[]
 }
 
-/** Codexに1回分の依頼を渡し、許可要求と質問に答えながら終わるまで見届ける。 */
-export async function runTurn(
-  $: EngineInterface,
-  client: Client,
-  { threadId, prompt, settings, cwd, permissions, readOnly }: { threadId: string; prompt: string; settings: Settings; cwd: string; permissions?: TurnPermissions; readOnly: boolean },
-): Promise<Outcome> {
+type Task = { threadId: string; prompt: string; settings: Settings; cwd: string; permissions?: TurnPermissions; readOnly: boolean }
+
+/** Codexに1回分の依頼を渡し、進み具合を見せながら終わるまで見届ける。 */
+export async function runTurn($: EngineInterface, client: Client, task: Task): Promise<Outcome> {
+  const progress = await showProgress($, client.ui, task.cwd)
+  try {
+    return await follow($, client, task, progress)
+  } finally {
+    progress.stop()
+  }
+}
+
+/** 許可要求と質問に答えながら、ターンの終わりまで進める。 */
+async function follow($: EngineInterface, client: Client, { threadId, prompt, settings, cwd, permissions, readOnly }: Task, progress: Progress): Promise<Outcome> {
   const edits = new Map<string, Change[]>()
   const changed = new Set<string>()
   let ranCommands = false
@@ -68,7 +77,6 @@ export async function runTurn(
   let tokens: Tokens | undefined
   const limits = new Map<string, { name?: string; primary?: Limit; secondary?: Limit }>()
 
-  $.ui.status(ui.thinking)
   const before = readOnly ? undefined : await takeSnapshot($, cwd)
   let turnId = await startTurn($, client, threadId, prompt, settings, permissions)
 
@@ -112,15 +120,13 @@ export async function runTurn(
       if (answer.words) turnId = await tell($, client, threadId, turnId, answer.words, settings, permissions)
     } else if (method === 'item/started') {
       if (params.item.type === 'fileChange') edits.set(editKey(params, params.item.id), params.item.changes)
-      $.ui.status(describeActivity(ui, params.item))
+      progress.started(params.threadId, params.item)
     } else if (method === 'item/fileChange/patchUpdated') {
       edits.set(editKey(params, params.itemId), params.changes)
     } else if (method === 'item/completed') {
       const { item } = params
-      if (item.type === 'commandExecution' && item.status !== 'declined') {
-        const actions: { type: string }[] = item.commandActions ?? []
-        ranCommands ||= !actions.length || actions.some(action => action.type === 'unknown')
-      }
+      progress.completed(params.threadId, item)
+      if (item.type === 'commandExecution' && item.status !== 'declined') ranCommands ||= isCommand(item)
       if (item.type === 'fileChange') edits.delete(editKey(params, item.id))
       if (item.type === 'fileChange' && item.status === 'completed') {
         for (const change of item.changes as Change[]) changed.add(shorten(change.path, cwd))
@@ -216,10 +222,4 @@ async function startTurn($: EngineInterface, client: Client, threadId: string, t
 
 function textInput(text: string) {
   return [{ type: 'text', text, text_elements: [] }]
-}
-
-function describeActivity(ui: UI, item: any): string {
-  if (item.type === 'commandExecution') return `${ui.running}: ${String(item.command).slice(0, 80)}`
-  if (item.type === 'fileChange') return ui.editing
-  return ui.thinking
 }

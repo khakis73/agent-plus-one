@@ -66,11 +66,26 @@ export function messages(language: Language) {
     noContext: ja ? '会話と過去の Codex スレッドは使いません。' : 'No chat history or previous Codex thread will be used.',
     count: (n: number) => ja ? `追加する会話は ${n} 文字です。` : `Chat text to include: ${n} characters.`,
     omitted: (n: number) => ja ? `古い発言${n}文字を省略` : `Omitted ${n} characters from older messages`,
+    moved: (from: string, to: string) => ja ? `ブランチの変更を Codex に伝達: ${from} → ${to}` : `Told Codex the branch changed: ${from} → ${to}`,
     resumeTip: ja ? 'スレッドを再開できない場合は、直近の会話を送り直す前に確認します。' : 'If the thread cannot resume, you will be asked before recent messages are sent again.',
     readOnly: ja ? '読み取り専用' : 'Read-only',
-    thinking: ja ? 'Codexが推論中…' : 'Codex is thinking…',
-    editing: ja ? 'Codexがファイルを編集中…' : 'Codex is editing files…',
-    running: ja ? 'Codexが実行中' : 'Codex is running',
+    thinking: ja ? '推論中' : 'Thinking',
+    reading: ja ? '読み込み中' : 'Reading',
+    searching: ja ? '検索中' : 'Searching',
+    searchingWeb: ja ? 'Web を検索中' : 'Searching the web',
+    editing: ja ? '編集中' : 'Editing',
+    running: ja ? '実行中' : 'Running',
+    using: ja ? '使用中' : 'Using',
+    elapsed: (n: number) => {
+      const minutes = Math.floor(n / 60)
+      if (ja) return minutes ? `${minutes}分${n % 60}秒` : `${n}秒`
+      return minutes ? `${minutes}m ${n % 60}s` : `${n}s`
+    },
+    /** 済んだ作業の数。まだないものは省く。 */
+    progress: (read: number, commands: number, edited: number) => (ja
+      ? [read && `読み込み ${read}件`, commands && `コマンド ${commands}件`, edited && `編集 ${edited}件`]
+      : [read && `${read} read`, commands && `${commands} command${commands === 1 ? '' : 's'}`, edited && `${edited} edited`]
+    ).filter(Boolean).join(ja ? '、' : ', '),
     edited: ja ? '編集' : 'Edited',
     untracked: ja ? 'コマンドを実行（変更したファイルは確認できません）' : 'Ran commands (could not check which files changed)',
     seconds: (n: number) => ja ? `${n}秒` : `${n}s`,

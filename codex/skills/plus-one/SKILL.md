@@ -5,7 +5,7 @@ description: Hand the user's request to Claude Code and return its answer. Use w
 
 # Agent +1
 
-If the request is only `--check`, call the `check` tool instead. If it is only `--settings`, or asks to change the default model or effort, call the `settings` tool instead; the user chooses in forms. Then return the text word for word, and stop.
+If the request is only `--check`, call the `check` tool instead. If it is only `--settings`, or asks to change the default model or effort, call the `settings` tool instead; the user chooses in forms. If it is only `--reset`, call the `reset` tool instead. Then return the text word for word, and stop. If a request starts with `--reset` and goes on, call nothing and say that `--reset` is used on its own.
 
 Call the `delegate` tool of the `plus-one` MCP server with the user's request. Do not solve it yourself first.
 
@@ -16,4 +16,4 @@ Call the `delegate` tool of the `plus-one` MCP server with the user's request. D
 
 The user approves sharing and each edit or command in forms. Do not answer for them, and do not ask for the same approval in chat. Do not create or change Agent +1's settings file or an API key, and do not ask for a key in the chat; only the user sets it up.
 
-Your final message is the text the call returned, word for word: the whole answer, then the notes after it (who answered, which account it ran on, the estimated cost, the changed files, operations not allowed). Do not summarize, rephrase or shorten it, even if it is long or repeats what the user knows. Leave out only the line addressed to Codex, and add nothing of your own. If the call fails or something was not allowed, say so briefly. Apart from adding `background` as above, do not retry it or do the work yourself unless the user asks.
+Your final message is the text the call returned, word for word: the whole answer, then the notes after it (who answered, how long it took, which account it ran on, the estimated cost, the changed files, operations not allowed). Do not summarize, rephrase or shorten it, even if it is long or repeats what the user knows. Leave out only the line addressed to Codex, and add nothing of your own. If the call fails or something was not allowed, say so briefly. Apart from adding `background` as above, do not retry it or do the work yourself unless the user asks.
