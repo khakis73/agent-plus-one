@@ -86,6 +86,10 @@ $plus-one Opus の effort high で、この設計の弱点を指摘して
 
 バックグラウンド実行や専用のレビューコマンドが必要なら、OpenAI の[公式プラグイン](https://github.com/openai/codex-plugin-cc)があります。
 
+## 参考
+
+- [Zennの記事](https://zenn.dev/khakis73/articles/328f18dcd404f0): 開発のきっかけや気づき
+
 ---
 
 非公式プラグイン（Anthropic・OpenAI とは無関係） · [MIT](LICENSE)
