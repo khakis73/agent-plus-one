@@ -8,10 +8,22 @@ function editKey(params: { threadId: string; turnId: string }, itemId: string) {
   return JSON.stringify([params.threadId, params.turnId, itemId])
 }
 
+/** 通常の利用枠のID。 */
+const MAIN_LIMIT = 'codex'
+
 export type Settings = { model: string; effort: string | null }
 
 /** 同じ依頼の続きとして始めるターンでも、同じ権限を明示する。 */
 export type TurnPermissions = { cwd: string; approvalPolicy: unknown; approvalsReviewer?: unknown; sandboxPolicy: unknown }
+
+/** この依頼で使ったトークン。cachedはinputの内数。 */
+export type Tokens = { input: number; cached: number; output: number }
+
+/** ChatGPTプランの利用枠。この依頼の分ではなく、枠全体の使用率。 */
+export type Limit = { usedPercent: number; windowDurationMins: number | null }
+
+/** 一部のモデルには、通常とは別の利用枠がある。通常枠にはnameを付けない。 */
+export type LimitGroup = { name?: string; windows: Limit[] }
 
 export type Outcome = {
   status: 'completed' | 'interrupted' | 'failed'
@@ -32,6 +44,8 @@ export type Outcome = {
   unsupported: number
   readDenied: number
   readOnly: boolean
+  tokens?: Tokens
+  limits: LimitGroup[]
 }
 
 /** Codexに1回分の依頼を渡し、許可要求と質問に答えながら終わるまで見届ける。 */
@@ -50,6 +64,9 @@ export async function runTurn(
   const { ui } = client
   let { model } = settings
   let text = ''
+  let tokensBefore: Tokens | undefined
+  let tokens: Tokens | undefined
+  const limits = new Map<string, { name?: string; primary?: Limit; secondary?: Limit }>()
 
   $.ui.status(ui.thinking)
   const before = readOnly ? undefined : await takeSnapshot($, cwd)
@@ -118,14 +135,44 @@ export async function runTurn(
       }
     } else if (method === 'model/rerouted' && params.threadId === threadId) {
       model = params.toModel
+    } else if (method === 'thread/tokenUsage/updated' && params.threadId === threadId && params.turnId === turnId) {
+      // 再開の直後に前回のターンの分がもう一度届くので、ターンも確かめる。
+      // totalはスレッド全体の累計。最初の通知から、この依頼の前の値を求めて引く。
+      const total = countTokens(params.tokenUsage.total)
+      tokensBefore ??= subtract(total, countTokens(params.tokenUsage.last))
+      tokens = subtract(total, tokensBefore)
+    } else if (method === 'account/rateLimits/updated') {
+      // 利用枠ごとに、変わった項目だけが届くことがある。IDがなければ通常枠とみなす。
+      const { limitId, limitName, primary, secondary } = params.rateLimits
+      const id = limitId ?? MAIN_LIMIT
+      const last = limits.get(id)
+      limits.set(id, {
+        name: id === MAIN_LIMIT ? undefined : limitName ?? last?.name ?? id,
+        primary: primary ?? last?.primary,
+        secondary: secondary ?? last?.secondary,
+      })
     } else if (method === 'turn/completed' && params.turn.id === turnId) {
       const { status, error } = params.turn
       const found = ranCommands && before ? await changedSince($, before) : undefined
       for (const path of found ?? []) changed.add(shorten(path, cwd))
       const isUntracked = ranCommands && !readOnly && !found
-      return { status, settings: { ...settings, model }, text, error: error?.message, changed: [...changed], ranCommands: ranCommands && !readOnly, isUntracked, isPermitted, refused, unsupported, readDenied, readOnly }
+      return { status, settings: { ...settings, model }, text, error: error?.message, changed: [...changed], ranCommands: ranCommands && !readOnly, isUntracked, isPermitted, refused, unsupported, readDenied, readOnly, tokens, limits: groupLimits([...limits.values()]) }
     }
   }
+}
+
+function groupLimits(limits: { name?: string; primary?: Limit; secondary?: Limit }[]): LimitGroup[] {
+  return limits
+    .map(({ name, primary, secondary }) => ({ name, windows: [primary, secondary].filter(limit => limit !== undefined) }))
+    .filter(({ windows }) => windows.length)
+}
+
+function countTokens(usage: { inputTokens: number; cachedInputTokens: number; outputTokens: number }): Tokens {
+  return { input: usage.inputTokens, cached: usage.cachedInputTokens, output: usage.outputTokens }
+}
+
+function subtract(a: Tokens, b: Tokens): Tokens {
+  return { input: a.input - b.input, cached: a.cached - b.cached, output: a.output - b.output }
 }
 
 /** 返事を待って止まる形の質問に、IDごとの答えを返す。 */

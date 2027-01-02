@@ -145,11 +145,13 @@ async function describeChoices($: EngineInterface, client: Client): Promise<stri
   ].join('\n')
 }
 
-function report(ui: UI, { status, settings, text, error, changed, ranCommands, isUntracked, isPermitted, refused, unsupported, readDenied, readOnly, omitted = 0 }: Outcome & { omitted?: number }, seconds: number) {
+function report(ui: UI, { status, settings, text, error, changed, ranCommands, isUntracked, isPermitted, refused, unsupported, readDenied, readOnly, tokens, limits, omitted = 0 }: Outcome & { omitted?: number }, seconds: number) {
   const notes = [
     describeSettings(settings),
     ...(readOnly ? [ui.readOnly] : []),
     ui.seconds(seconds),
+    ...(tokens ? [ui.tokens(tokens.input, tokens.cached, tokens.output)] : []),
+    ...(limits.length ? [ui.limits(limits)] : []),
     ...(changed.length ? [`${ui.edited}: ${changed.join(', ')}`] : []),
     ...(isUntracked ? [ui.untracked] : []),
     ...(refused ? [ui.refused(refused)] : []),

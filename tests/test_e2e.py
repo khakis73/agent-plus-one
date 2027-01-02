@@ -143,8 +143,8 @@ DONE = {"type": "text", "text": "finished"}
 
 
 class EndToEnd(unittest.TestCase):
-    def run_work(self, replies, **options):
-        context = loopback(replies)
+    def run_work(self, replies, tokens=100, **options):
+        context = loopback(replies, tokens)
         work, env, requests = context.__enter__()
         self.addCleanup(context.__exit__, None, None, None)
         codex = Codex(work, env, **options)
@@ -220,6 +220,24 @@ class EndToEnd(unittest.TestCase):
         codex.delegate("three", "ask")
         self.assertEqual(len(codex.shared), 2)
         self.assertNotIn("pear", json.dumps(requests[-1]["messages"]))
+
+    def test_cost_is_for_this_request_not_the_whole_session(self):
+        _, codex, _ = self.run_work([DONE] * 5, tokens=100_000)
+        codex.say("goal plum")
+
+        def cost(model="claude-opus-5-6"):
+            text = codex.delegate("one", "ask", model=model)["content"][0]["text"]
+            return next((line for line in text.splitlines() if "Estimated cost" in line), None)
+        first = cost()
+        self.assertRegex(first, r"about \$0\.[1-9]")
+        self.assertEqual(cost(), first)  # Claude Code's own total has doubled
+        self.assertIsNone(cost("claude-unknown-9"))  # its price would be a guess
+        self.assertEqual(cost(), first)
+        state = next((codex.home / "agent-plus-one").glob("*.json"))
+        saved = json.loads(state.read_text())
+        del saved["cost"]  # as saved by 0.6.0
+        state.write_text(json.dumps(saved))
+        self.assertIsNone(cost())
 
     def test_a_chat_that_was_empty_at_first_is_not_shared_without_asking(self):
         _, codex, requests = self.run_work([DONE] * 4)
@@ -416,6 +434,7 @@ class Account(unittest.TestCase):
         _, codex, requests = self.start([DONE], {"allowSubscription": True})
         text = codex.delegate("one", "ask")["content"][0]["text"]
         self.assertIn("This ran on your Claude sign-in", text)
+        self.assertIn("At API list prices, this would have cost less than $0.01.", text)
         self.assertIsNone(requests[-1]["x_api_key"])
 
     def test_environment_key_is_used_over_the_sign_in(self):
@@ -587,6 +606,7 @@ class Plugin(unittest.TestCase):
                 self.assertEqual(len(codex.asked), 1)
                 self.assertTrue((work / "a.txt").exists())
                 self.assertNotIn("sign-in", result["content"][0]["text"])
+                self.assertIn("Estimated cost: less than $0.01 at list prices.", result["content"][0]["text"])
                 self.assertTrue(all(r.get("bedrock") for r in requests))
                 self.assertEqual({r["authorization"] for r in requests}, {"Bearer fake-bedrock-key"})
                 self.assertEqual(requests[-1]["model"], "us.anthropic.claude-opus-5-5")

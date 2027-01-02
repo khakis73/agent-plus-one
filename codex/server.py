@@ -334,6 +334,19 @@ def check_account(claude, cwd, settings):
                                               "Anthropic's terms do not clearly allow that.")
 
 
+def cost_note(result, before, subscription):
+    """Claude Code's own estimate for this run. Its total covers the whole session, so take off what it was
+    after the last answer. Nothing if that is unknown, or if Claude Code does not know the model's price."""
+    total = result.get("total_cost_usd")
+    if (total is None or before is None or total < before
+            or any(used.get("costBasis") == "unknown" for used in (result.get("modelUsage") or {}).values())):
+        return ""
+    cost = total - before
+    amount = f"about ${cost:.2f}" if cost >= 0.01 else "less than $0.01"
+    return (f"At API list prices, this would have cost {amount}." if subscription
+            else f"Estimated cost: {amount} at list prices.")
+
+
 def chat_of(params):
     """The chat's id, its workspace, and whether the chat is read-only."""
     meta = params.get("_meta") or {}
@@ -444,7 +457,7 @@ class Server:
                 self.send({"id": ident, "result": {
                     "protocolVersion": message["params"]["protocolVersion"],
                     "capabilities": {"tools": {}, "experimental": {"codex/sandbox-state-meta": {}}},
-                    "serverInfo": {"name": "agent-plus-one", "version": "0.6.0"}}})
+                    "serverInfo": {"name": "agent-plus-one", "version": "0.7.0"}}})
             elif method == "tools/list":
                 self.send({"id": ident, "result": {"tools": [TOOL, CHECK, SETTINGS]}})
             elif method == "tools/call":
@@ -622,10 +635,13 @@ class Server:
             result, notes = self.run(call_id, claude, helper, text, mode, cwd, folder, model, effort, state.get("session"))
             if share:
                 context.save_state(thread, {"cwd": cwd, "provider": provider, "session": result["session_id"], "agreed": agreed,
-                                            "seen": len(history), "digest": context.digest(history)})
+                                            "seen": len(history), "digest": context.digest(history),
+                                            "cost": result.get("total_cost_usd")})
             (edited, refused, unanswered), text = notes, result["result"] + "\n\nAnswered by Claude Code (via Agent +1)."
             if billing:
                 text += "\n\n" + billing
+            if cost := cost_note(result, state.get("cost") if state.get("session") else 0, bool(billing)):
+                text += "\n\n" + cost
             if alone:
                 text += "\n\n" + alone
             changed = context.changed_since(before) if before else None

@@ -1,6 +1,16 @@
 export type Language = 'en' | 'ja'
 export type UI = ReturnType<typeof messages>
 
+const count = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ',')
+
+/** 利用枠の長さ。Codexが長さを伝えないこともある。 */
+function span(minutes: number | null, ja: boolean) {
+  if (!minutes) return ''
+  if (minutes % 1440 === 0) return ja ? `${minutes / 1440}日 ` : `${minutes / 1440}d `
+  if (minutes % 60 === 0) return ja ? `${minutes / 60}時間 ` : `${minutes / 60}h `
+  return ja ? `${minutes}分 ` : `${minutes}m `
+}
+
 // Each command keeps its own language, including while a dialog is open.
 export function messages(language: Language) {
   const ja = language === 'ja'
@@ -64,6 +74,11 @@ export function messages(language: Language) {
     edited: ja ? '編集' : 'Edited',
     untracked: ja ? 'コマンドを実行（変更したファイルは確認できません）' : 'Ran commands (could not check which files changed)',
     seconds: (n: number) => ja ? `${n}秒` : `${n}s`,
+    tokens: (input: number, cached: number, output: number) => ja
+      ? `トークン: 入力 ${count(input)}（うちキャッシュ ${count(cached)}）、出力 ${count(output)}`
+      : `Tokens: ${count(input)} in (${count(cached)} cached), ${count(output)} out`,
+    limits: (groups: { name?: string; windows: { usedPercent: number; windowDurationMins: number | null }[] }[]) =>
+      `${ja ? 'プランの利用枠' : 'Plan limits used'}: ${groups.map(({ name, windows }) => (name ? `${name}: ` : '') + windows.map(({ usedPercent, windowDurationMins }) => `${span(windowDurationMins, ja)}${Math.round(usedPercent)}%`).join(', ')).join('; ')}`,
     interrupted: ja ? '**途中で中止しました。**' : '**Codex stopped before finishing.**',
     failed: ja ? '**Codexがエラーで止まりました。**' : '**Codex stopped with an error.**',
     refused: (n: number) => ja ? `内容を表示できない許可要求を${n}件、自動で拒否` : `Automatically denied ${n} approval request${n === 1 ? '' : 's'} with missing details`,

@@ -31,7 +31,7 @@ export async function connect($: EngineInterface, ui: UI): Promise<Client> {
   const { token } = await $.process.open({ argv: [codex, 'app-server'] })
   const client: Client = { ui, token, lastId: 0, partial: '', inbox: [], stderr: '' }
   await request($, client, 'initialize', {
-    clientInfo: { name: 'agent-plus-one', title: 'Agent +1', version: '0.6.0' },
+    clientInfo: { name: 'agent-plus-one', title: 'Agent +1', version: '0.7.0' },
     capabilities: { experimentalApi: true } // availableDecisions と additionalPermissions を受け取る。,
   })
   await send($, client, { method: 'initialized' })

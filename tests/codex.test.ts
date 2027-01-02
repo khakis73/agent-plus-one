@@ -711,6 +711,54 @@ describe('終わり方', () => {
     expect(text).not.toContain('下請け')
   })
 
+  test('この依頼で使ったトークンと、利用枠の使用率を見せる', async ($, on) => {
+    const usage = (total: number[], last: number[], more = {}): Message => {
+      const of = ([inputTokens, cachedInputTokens, outputTokens]: number[]) => ({ inputTokens, cachedInputTokens, outputTokens })
+      return { method: 'thread/tokenUsage/updated', params: { ...MAIN, tokenUsage: { total: of(total), last: of(last) }, ...more } }
+    }
+    const limits = (primary: object | null, secondary: object | null): Message => ({ method: 'account/rateLimits/updated', params: { rateLimits: { primary, secondary } } })
+    world(on, { turns: [[
+      usage([6000, 300, 30], [3000, 100, 10], { turnId: 'U0' }), // 再開の直後に届く、前回の分
+      usage([10000, 400, 40], [4000, 100, 10]),
+      limits({ usedPercent: 6, windowDurationMins: 300 }, { usedPercent: 14, windowDurationMins: 10080 }),
+      usage([99, 0, 9], [99, 0, 9], { threadId: 'T2' }), // サブエージェント
+      usage([15000, 500, 50], [5000, 100, 10]),
+      limits({ usedPercent: 7, windowDurationMins: 300 }, null),
+      says('ok'), done(),
+    ]] })
+    const { text } = await codex($, '質問')
+    expect(text).toContain('Tokens: 9,000 in (200 cached), 20 out')
+    expect(text).toContain('Plan limits used: 5h 7%, 7d 14%')
+  })
+
+  test('別の利用枠の数字を混ぜない', async ($, on) => {
+    const limits = (rateLimits: object): Message => ({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: null, secondary: null, ...rateLimits } } })
+    world(on, { turns: [[
+      limits({ limitId: 'codex', primary: { usedPercent: 6, windowDurationMins: 300 }, secondary: { usedPercent: 14, windowDurationMins: 10080 } }),
+      limits({ limitId: 'codex_other', limitName: 'Other', primary: { usedPercent: 87, windowDurationMins: 90 } }),
+      limits({ limitId: 'codex_other', primary: { usedPercent: 88, windowDurationMins: 90 } }), // 名前は省かれることがある
+      limits({ limitId: null, primary: { usedPercent: 7, windowDurationMins: 300 } }), // IDがなければ通常枠
+      limits({ limitId: 'codex_empty' }),
+      says('ok'), done(),
+    ]] })
+    expect((await codex($, '質問')).text).toContain('Plan limits used: 5h 7%, 7d 14%; Other: 90m 88%')
+  })
+
+  test('利用枠の長さを丸めない', async ($, on) => {
+    world(on, { turns: [[
+      { method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 1, windowDurationMins: 15 }, secondary: { usedPercent: 2, windowDurationMins: 120 } } } },
+      says('ok'), done(),
+    ]] })
+    expect((await codex($, '質問')).text).toContain('Plan limits used: 15m 1%, 2h 2%')
+  })
+
+  test('使った量が届かなければ何も載せない', async ($, on) => {
+    world(on, { turns: [[{ method: 'account/rateLimits/updated', params: { rateLimits: { primary: null, secondary: null } } }, says('ok'), done()]] })
+    const { text } = await codex($, '質問')
+    expect(text).not.toContain('Tokens')
+    expect(text).not.toContain('limits')
+  })
+
   test('Codexのエラーをそのまま見せる', async ($, on) => {
     world(on, { turns: [[done('failed', { message: 'usage limit reached' })]] })
     expect((await codex($, '質問')).text).toContain('usage limit reached')

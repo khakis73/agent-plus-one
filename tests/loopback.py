@@ -29,7 +29,7 @@ def aws_frame(event):
 
 
 @contextlib.contextmanager
-def loopback(replies):
+def loopback(replies, tokens=100):
     requests = []
 
     class Messages(BaseHTTPRequestHandler):
@@ -66,7 +66,7 @@ def loopback(replies):
             tool = block["type"] == "tool_use"
             msg = dict(id="msg_" + uuid.uuid4().hex, type="message", role="assistant",
                        model=body["model"], content=[], stop_reason=None, stop_sequence=None,
-                       usage=dict(input_tokens=100, output_tokens=1))
+                       usage=dict(input_tokens=tokens, output_tokens=1))
             stop = dict(stop_reason="tool_use" if tool else "end_turn", stop_sequence=None)
             self.send_response(200)
             if not body.get("stream"):
